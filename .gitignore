@@ -33,3 +33,8 @@ env/
 .idea/
 *.swp
 .DS_Store
+
+# Call-pop extension signing key and packed builds: never commit
+extension.pem
+*.crx
+certs/
