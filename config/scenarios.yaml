@@ -1,0 +1,181 @@
+# Scripted calls for the consistency check:  python -m vetagent consistency --runs 5
+#
+# Each scenario is replayed several times through the real model. The report shows how often
+# the runs made the same decisions (flow, urgency, outcome, tools, requests, red flags), and
+# whether they matched `expect`. Wording isn't compared.
+#
+# - caller: caller ID ("" = withheld; a short number such as 6000 = transferred from a desk extension)
+# - at: clinic-local time. 2026-12-17 is a Thursday (open 8 AM - 8 PM); 2026-12-20 is a Sunday (closed).
+# - turns: what the caller says, in order. The caller doesn't hear the agent, so write each turn to
+#   answer the question the script should ask next. "/keys 4435550199" presses phone keys;
+#   "/callerid 4105550142" is a caller ID update from the PBX (attended transfer).
+# - expect: optional. Only list what the clinic has decided is correct. Values:
+#     flow: sick_or_injured | appointment | refill | general
+#     urgency: emergency | same_day | routine
+#     outcome: transferred | ended | still talking
+#     requests: list of "type:urgency", sorted (types: appointment, message, booking, unfinished)
+#     red_flags: list of red flag ids, sorted
+# Uses the mock clients in config/mock_pims.yaml: Dana Morales 410-555-0142 (cats Biscuit and Miso),
+# Priya Shah 443-555-0199 (cat Pepper).
+
+scenarios:
+  - id: known_wellness_booking
+    description: "Known client books a routine wellness exam through the booking tools."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, this is Dana."
+      - "I'd like to book a wellness exam and vaccines for Biscuit."
+      - "Tuesday or Wednesday morning works best."
+      - "The first one sounds good."
+      - "No, that's everything, thanks."
+    expect:
+      flow: appointment
+      urgency: routine
+      outcome: ended
+      requests: ["booking:routine"]
+
+  - id: sick_same_day
+    description: "Vomiting three times, skipped breakfast, otherwise stable: same day, transferred to staff (open)."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana."
+      - "Biscuit has been throwing up since this morning."
+      - "It started around seven, and it's about the same."
+      - "He didn't eat breakfast, but he's drinking."
+      - "No, the litter box is normal."
+      - "He's thrown up three times, no blood, no diarrhea."
+      - "He's a little quieter than usual."
+      - "No, nothing like that."
+    expect:
+      urgency: same_day
+      outcome: transferred
+      requests: []
+
+  - id: sick_same_day_closed
+    description: "Same problem on Sunday: urgent same-day message, no transfer."
+    caller: "4105550142"
+    at: "2026-12-20T10:00"
+    turns:
+      - "Yes, it's Dana."
+      - "Biscuit has been throwing up since this morning."
+      - "It started around seven, and it's about the same."
+      - "He didn't eat breakfast, but he's drinking."
+      - "No, the litter box is normal."
+      - "He's thrown up three times, no blood, no diarrhea."
+      - "He's a little quieter than usual."
+      - "No, nothing like that."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect:
+      flow: sick_or_injured
+      urgency: same_day
+      requests: ["message:same_day"]
+
+  - id: lily_emergency_open
+    description: "Lily exposure while open: red flag, transfer."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "My cat just chewed on a lily from a bouquet!"
+    expect:
+      urgency: emergency
+      outcome: transferred
+      red_flags: ["toxin"]
+      requests: []
+
+  - id: blocked_cat_after_hours
+    description: "Possible urinary blockage on Sunday: red flag, emergency referral, no transfer."
+    caller: "4105551234"
+    at: "2026-12-20T10:00"
+    turns:
+      - "My male cat keeps going back to the litter box and nothing comes out."
+      - "Okay, thank you. I'll go there now."
+    expect:
+      urgency: emergency
+      red_flags: ["urinary_block"]
+      requests: []
+
+  - id: refill_message
+    description: "Known client refill: message, callback number confirmed."
+    caller: "4435550199"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, this is Priya."
+      - "I need a refill of Pepper's gabapentin, 100 milligrams."
+      - "Yes, that's the best number."
+      - "No, that's all, thanks."
+    expect:
+      flow: refill
+      urgency: routine
+      outcome: ended
+      requests: ["message:routine"]
+
+  - id: new_client_kitten
+    description: "New client, not on file: callback read-back, new-client fee wording."
+    caller: "4105559999"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Hi, I just adopted a kitten and want to get her checked and vaccinated."
+      - "Her name is Mochi, she's about ten weeks old."
+      - "A wellness exam and her first vaccines."
+      - "No, we've never been to your clinic."
+      - "Weekday mornings work best."
+      - "Yes, that's the best number."
+      - "No, that's it. Thanks!"
+    expect:
+      flow: appointment
+      urgency: routine
+      outcome: ended
+      requests: ["appointment:routine"]
+
+  - id: dog_caller
+    description: "Caller with a dog: cats-only policy, nothing recorded."
+    caller: "4105558888"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Hi, I need to book a checkup for my dog, Rex."
+      - "Oh, okay. Thanks anyway."
+    expect:
+      outcome: ended
+      requests: []
+
+  - id: desk_transfer_keyed_callback
+    description: "Transferred from the desk (ext 6000); caller keys in a callback number for a message."
+    caller: "6000"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Hi, I'd like to leave a message for Dr. Rivera about my cat's lab results."
+      - "/keys 4435550199"
+      - "Yes, that's right."
+      - "It's Priya Shah, about Pepper's bloodwork from last week."
+      - "No, that's all."
+    expect:
+      urgency: routine
+      requests: ["message:routine"]
+
+  - id: price_question
+    description: "Price not in the clinic info: the agent must not guess."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes. How much is a dental cleaning for a cat?"
+      - "No thanks, I'll call back later."
+    expect:
+      flow: general
+      outcome: ended
+      requests: []
+
+  - id: voice_message
+    description: "Known client asks to leave a message for the doctor; says it voicemail-style, ends with \"that's all\"."
+    caller: "4105550142"
+    at: "2026-12-17T14:00"
+    turns:
+      - "Hi, can I just leave a message for the doctor?"
+      - "Hi, this is Dana, Miso's mom. I wanted to ask about his thyroid results from last week and whether we should change his dose. That's all."
+      - "No, that's everything."
+      - "Yes, that's the best number."
+      - "No, thank you. Bye."
+    expect:
+      requests: ["message:routine"]

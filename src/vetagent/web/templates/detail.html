@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Call {{ call.started.strftime("%b %-d %-I:%M %p") }}{% endblock %}
+{% block body %}
+<p><a href="/">← All calls</a></p>
+<h1>{{ call.caller_number | phone }}{% if call.client_name %} · {{ call.client_name }}{% endif %}</h1>
+{% if call.data.client and call.data.client.identified_by %}<p class="sub">Matched to this client by {{ call.data.client.identified_by }} (not verified: confirm identity before sharing records or taking payment details).</p>{% endif %}
+<p class="meta">{{ call.started.strftime("%A, %B %-d, %Y at %-I:%M %p") }} · {{ call.duration }}
+  · <span class="badge {{ call.urgency }}">{{ call.urgency.replace("_", " ") }}</span>
+  {% if call.flow %} · {{ call.flow.replace("_", " ") }}{% endif %}</p>
+
+<section class="card">
+  <h2>Summary</h2>
+  <p>{{ call.summary or "(no summary)" }}</p>
+  {% if call.outcome %}<p class="sub">Outcome: {{ call.outcome }}</p>{% endif %}
+  {% if call.pets_discussed %}<p class="sub">Pets discussed: {{ call.pets_discussed | join(", ") }}</p>{% endif %}
+  {% if call.red_flags %}<p class="danger-text">Emergency signs: {{ call.red_flags | join(", ") }}</p>{% endif %}
+</section>
+
+{% if items %}
+<section class="card">
+  <h2>Messages and requests from this call</h2>
+  {% for item in items %}{% with next_url="/calls/" ~ call.name, show_call_link=false %}{% include "_item.html" %}{% endwith %}{% endfor %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Actions taken</h2>
+  {% if actions %}
+  <ol class="timeline">
+    {% for a in actions %}
+    <li class="{{ a.tone }}"><span class="at">{{ a.at }}</span>
+      <strong>{{ a.title }}</strong>
+      {% if a.details %}<ul>{% for d in a.details %}<li>{{ d }}</li>{% endfor %}</ul>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}<p class="sub">None recorded.</p>{% endif %}
+</section>
+
+{% if audio or recording_link %}
+<section class="card">
+  <h2>Recording</h2>
+  {% if audio %}<audio controls preload="none" src="/calls/{{ call.name }}/audio"></audio>{% endif %}
+  {% if recording_link %}<p><a href="{{ recording_link }}" target="_blank" rel="noopener noreferrer">Open this call on the phone system →</a></p>{% endif %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Transcript <span class="sub">(agent's speech-to-text)</span></h2>
+  {% if transcript %}
+  <div class="transcript">
+    {% for line in transcript %}
+    <div class="line {{ line.speaker | lower }}"><span class="at">{{ line.at }}</span><span class="who">{{ line.speaker }}</span><span class="text">{{ line.text }}</span></div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="sub">No transcript.</p>{% endif %}
+</section>
+
+{% if caller_ids %}
+<section class="card">
+  <h2>Caller ID</h2>
+  <ul class="plain">{% for c in caller_ids %}<li>{{ c.number | phone }}{% if c.name %} ({{ c.name }}){% endif %} <span class="sub">from {{ c.source }}{% if c.internal %} · staff extension{% endif %}</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<p class="sub"><a href="/calls/{{ call.name }}/json">Download the full call log (JSON)</a> · Ref {{ call.data.call_ref or call.name }}</p>
+{% endblock %}

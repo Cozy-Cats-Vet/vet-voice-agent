@@ -1,0 +1,34 @@
+{# One inbox item. Needs: item, next_url. #}
+<article class="msg u-{{ item.urgency }} {{ 'read' if item.is_read else 'unread' }}" id="m-{{ item.id }}">
+  <div class="msg-head">
+    {% if not item.is_read %}<span class="dot" title="Unread"></span>{% endif %}
+    <span class="msg-title">{{ item.title }}</span>
+    {% if item.urgency != "routine" %}<span class="badge {{ item.urgency }}">{{ item.urgency.replace("_", " ") }}</span>{% endif %}
+    <span class="chip">{{ item.label }}</span>
+    <span class="chip box">{{ item.mailbox | mailbox }}</span>
+    {% if item.new_client %}<span class="chip warn">New client</span>{% endif %}
+  </div>
+  <div class="msg-meta">
+    {{ item.call.started.strftime("%a %b %-d, %-I:%M %p") }} ·
+    {% if item.call.client_name %}{{ item.call.client_name }} · {% endif %}
+    Call back: <strong class="num">{{ item.callback | phone }}</strong>{% if item.callback_confirmed %} <span class="sub">(confirmed)</span>{% endif %}
+  </div>
+  {% if item.text %}<p class="msg-text">{{ item.text }}</p>{% endif %}
+  {% if item.verbatim %}<blockquote class="verbatim"><span class="sub">In their words:</span> {{ item.verbatim }}</blockquote>{% endif %}
+  {% if item.has_audio %}<audio controls preload="none" src="/calls/{{ item.call.name }}/messages/{{ item.index }}/audio"></audio>{% endif %}
+  {% if item.saved_on_hangup %}<p class="sub">The caller hung up while leaving this message; it was saved automatically.</p>{% endif %}
+  {% if item.kind == "unfinished" %}<p class="sub">The caller hung up before a message or request was taken. This is everything they said.</p>{% endif %}
+  <div class="msg-actions">
+    <form method="post" action="/messages/mark">
+      <input type="hidden" name="id" value="{{ item.id }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      {% if item.is_read %}
+      <input type="hidden" name="state" value="unread"><button type="submit" class="secondary">Mark unread</button>
+      {% else %}
+      <input type="hidden" name="state" value="read"><button type="submit">Mark read</button>
+      {% endif %}
+    </form>
+    {% if show_call_link %}<a href="/calls/{{ item.call.name }}">Call details, transcript →</a>{% endif %}
+    {% if item.is_read %}<span class="sub">Read {{ item.read_at[:10] }}</span>{% endif %}
+  </div>
+</article>

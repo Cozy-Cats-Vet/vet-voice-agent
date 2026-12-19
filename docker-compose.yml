@@ -1,0 +1,13 @@
+services:
+  vetagent:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    # Host networking: SIP (UDP 5062) and RTP (UDP 4000+) go straight to the PBX on the LAN.
+    network_mode: host
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./config:/app/config:ro      # settings.yaml, script.yaml - edit and the next call picks up script changes
+      - ./logs:/app/logs             # per-call JSON logs
+    command: ["run"]                 # or ["sip-test"] for the no-cloud beep/echo/transfer check

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block title %}Calls{% endblock %} · Phone agent</title>
+<link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
+</head>
+<body>
+<header class="top">
+  <span class="brand">Phone agent</span>
+  <nav>
+    <a href="/messages" class="{% if request.url.path.startswith('/messages') %}on{% endif %}">Messages
+      {% if unread %}<span class="count-badge {% if urgent_unread %}urgent{% endif %}" title="{{ unread }} unread{% if urgent_unread %}, {{ urgent_unread }} urgent{% endif %}">{{ unread }}</span>{% endif %}</a>
+    <a href="/" class="{% if request.url.path == '/' or request.url.path.startswith('/calls') %}on{% endif %}">Calls</a>
+    {% if script_editor %}<a href="/admin/script" class="{% if request.url.path.startswith('/admin') %}on{% endif %}">Script</a>{% endif %}
+  </nav>
+</header>
+<main>
+{% block body %}{% endblock %}
+</main>
+</body>
+</html>

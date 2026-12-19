@@ -1,0 +1,827 @@
+"""One phone call: caller audio -> STT -> safety check / Claude -> TTS -> caller.
+
+The session doesn't know about SIP. It talks to the phone side through two small
+interfaces (AudioSink, CallControl), so the same code runs under the SIP agent,
+the text simulator, and tests.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import wave
+import hashlib
+import os
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+from typing import AsyncIterator, Protocol
+
+import anthropic
+
+from .alerts import GoogleChatAlerts
+from .callerid import CallerId, caller_id_from_number, identity_changed
+from .config import Settings
+from .llm import ConversationEngine
+from .pims import Communication, PimsClient
+from .pims.base import normalize_phone
+from .safety import RedFlagDetector
+from .script import Script, _parse_hours
+from .retention import prune_now_and_then
+from .speech import SAMPLE_RATE, SpeechToText, TextToSpeech
+from .tools import CallState, ToolExecutor, describe_clients
+
+log = logging.getLogger(__name__)
+
+
+
+class AudioSink(Protocol):
+    def write(self, pcm: bytes) -> None: ...
+
+    def clear(self) -> None: ...
+
+    def pending_ms(self) -> float: ...
+
+
+class CallControl(Protocol):
+    async def transfer(self, target: str) -> bool: ...
+
+    async def hangup(self) -> None: ...
+
+
+class CallSession:
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        script: Script,
+        pims: PimsClient,
+        llm_client: anthropic.AsyncAnthropic,
+        stt: SpeechToText,
+        tts: TextToSpeech,
+        sink: AudioSink,
+        control: CallControl,
+        caller_number: str = "",
+        transfer_target: str = "",
+        barge_in: bool = True,
+        caller_id: CallerId | None = None,
+        call_ref: str = "",
+    ):
+        self.settings = settings
+        self.call_ref = call_ref  # SIP Call-ID, to match this record with the PBX's call records
+        self.script = script
+        self.pims = pims
+        self.stt = stt
+        self.tts = tts
+        self.sink = sink
+        self.control = control
+        self.transfer_target = transfer_target
+        self.barge_in = barge_in
+        min_digits = settings.sip.min_external_digits if settings.sip else 10
+        self.caller_id = caller_id or caller_id_from_number(caller_number, min_digits)
+        self.state = CallState(caller_number=self.caller_id.number, caller_internal=self.caller_id.internal)
+        self._record_caller_id("call start", self.caller_id)
+        self.engine = ConversationEngine(llm_client, settings.llm, script, ToolExecutor(pims, self.state, script))
+        self.detector = RedFlagDetector(script.red_flags)
+        self.alerts = GoogleChatAlerts(settings.alerts, script, settings.web.public_url)
+        self._utterances: asyncio.Queue[str | CallerId | KeyedEntry | VoiceMessageDone] = asyncio.Queue()  # words, identity, keys
+        self._pending_note: str | None = None
+        self._digits = ""  # keypad digits collected so far
+        self._digit_timer: asyncio.TimerHandle | None = None
+        self._speaking = False
+        self._protected = False  # the current line can't be interrupted (emergency lines, read-backs)
+        self._degraded = False  # the assistant can't continue (service down or it declined): fixed lines only
+        self._interrupted = False
+        self._worker: asyncio.Task | None = None
+        self._finished = asyncio.Event()
+        self._idle = asyncio.Event()  # set while waiting for the caller (used by tests and the consistency check)
+        self._finishing = False
+        self.outcome = ""
+        self._handing_off = False
+        self._remote_gone = False
+        self.playback_settle_s = 0.3  # time for the last audio frames to reach the caller
+        # Voice message (voicemail-style) recording
+        self._dictating = False
+        self._dict_parts: list[str] = []
+        self._dict_started = 0.0
+        self._dict_at_s = 0.0
+        self._dict_timer: asyncio.TimerHandle | None = None
+        self._dict_limit: asyncio.TimerHandle | None = None
+        # Silence and call length
+        self._last_heard = 0.0  # loop time the caller last started talking
+        self._wrap_up_sent = False
+
+    # ---- lifecycle ---------------------------------------------------------
+
+    async def start(self) -> None:
+        self.stt.on_utterance = self._on_utterance
+        self.stt.on_speech_started = self._on_speech_started
+        await self.stt.start()
+
+        matches = await self._lookup_caller()
+        greeting = self._greeting()
+        self.engine.seed(self._call_context(matches), greeting)
+        self._worker = asyncio.create_task(self._turn_loop(), name="turns")
+        await self._speak_text(greeting)
+
+    def feed_audio(self, pcm: bytes) -> None:
+        self.stt.feed(pcm)
+        if self._dictating and self.script.messages.record_audio:
+            self.state.voice_audio.extend(pcm)
+
+    async def caller_identified(self, new: CallerId) -> None:
+        """The PBX sent a new caller identity mid-call (usually: an attended transfer just completed)."""
+        self._record_caller_id("mid-call update", new)
+        if self._finishing or not identity_changed(self.caller_id, new):
+            return
+        log.info("caller ID changed: %s -> %s", self.caller_id.describe(), new.describe())
+        self.state.add_action("caller_id_change", old=self.caller_id.number, new=new.number, source=new.source)
+        if new.external and not self.caller_id.external and self._speaking:
+            # Staff handed the call over: whatever we were saying was meant for them.
+            self._interrupted = True
+            self.sink.clear()
+        self._idle.clear()
+        await self._utterances.put(new)
+
+    async def caller_hung_up(self) -> None:
+        self._remote_gone = True
+        if self._handing_off:
+            return  # the PBX drops our leg when a transfer succeeds; the transfer path finishes up
+        if not self.outcome:
+            self.outcome = "caller hung up"
+        await self.finish()
+
+    async def wait_idle(self) -> None:
+        """Wait until the agent has finished its turn and is listening (or the call has ended)."""
+        await asyncio.sleep(0)  # let a just-queued utterance reach the turn loop
+        idle = asyncio.ensure_future(self._idle.wait())
+        done = asyncio.ensure_future(self._finished.wait())
+        try:
+            await asyncio.wait({idle, done}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            idle.cancel()
+            done.cancel()
+
+    async def wait_finished(self) -> None:
+        await self._finished.wait()
+
+    async def finish(self) -> None:
+        if self._finishing:
+            return
+        self._finishing = True
+        if self._digit_timer:
+            self._digit_timer.cancel()
+        if self._worker and self._worker is not asyncio.current_task():
+            self._worker.cancel()
+        try:
+            await self.stt.close()  # may deliver the caller's last words
+        except Exception:
+            log.exception("closing STT")
+        if self._dictating:
+            self._end_voice_message("caller hung up")
+        await self._write_records()
+        self._finished.set()
+
+    # ---- keypad (DTMF) -----------------------------------------------------
+
+    def feed_dtmf(self, digit: str) -> None:
+        """A key the caller pressed. Collects a number; '#' ends it, '*' starts over."""
+        kp = self.script.keypad
+        if not kp.enabled or self._finishing:
+            return
+        log.debug("keypad: %s", digit)
+        if self._dictating:
+            if digit == "#":
+                self._end_voice_message("caller pressed #")
+            return  # other keys are ignored while the caller is leaving a message
+        if self.barge_in and self._speaking and not self._protected:
+            self._interrupted = True  # a key press means the caller is answering; stop talking
+            self.sink.clear()
+        if self._digit_timer:
+            self._digit_timer.cancel()
+            self._digit_timer = None
+        if digit == "*":
+            had, self._digits = self._digits, ""
+            if had and kp.restart_say:
+                asyncio.get_running_loop().create_task(self._speak_text(kp.restart_say))
+            return
+        if digit == "#":
+            self._flush_digits()
+            return
+        if digit.isdigit():
+            self._digits += digit
+        full = len(self._digits) >= kp.max_digits or (len(self._digits) == 10 and not self._digits.startswith("1"))
+        if full:
+            self._flush_digits()
+        else:
+            self._digit_timer = asyncio.get_running_loop().call_later(kp.digit_timeout_s, self._flush_digits)
+
+    def _flush_digits(self) -> None:
+        self._digit_timer = None
+        digits, self._digits = self._digits, ""
+        if digits and not self._finishing:
+            log.debug("caller keyed in %s", digits)
+            self._idle.clear()
+            self._utterances.put_nowait(KeyedEntry(digits))
+
+    # ---- events from STT ---------------------------------------------------
+
+    async def _on_utterance(self, text: str) -> None:
+        log.debug("caller: %s", text)
+        if self._dictating:
+            self._voice_words(text)
+            return
+        self._idle.clear()
+        await self._utterances.put(text)
+
+    async def _on_speech_started(self) -> None:
+        self._last_heard = asyncio.get_running_loop().time()
+        if self.barge_in and self._speaking and not self._protected and self.sink.pending_ms() > 300:
+            log.info("barge-in: caller started talking, stopping playback")
+            self._interrupted = True
+            self.sink.clear()
+
+    # ---- conversation ------------------------------------------------------
+
+    async def _turn_loop(self) -> None:
+        while not self._finishing:
+            if self._utterances.empty():
+                self._idle.set()
+            first = await self._next_item()
+            if first is None:  # the caller went silent; the goodbye has been said
+                await self._act_on_terminal()
+                return
+            batch = [first]
+            self._idle.clear()
+            while not self._utterances.empty():
+                batch.append(self._utterances.get_nowait())
+            try:
+                for item in _merge_utterances(batch):
+                    if isinstance(item, CallerId):
+                        await self._apply_caller_id(item)
+                    elif isinstance(item, KeyedEntry):
+                        await self._handle_keyed(item.digits)
+                    elif isinstance(item, VoiceMessageDone):
+                        await self._handle_voice_message(item)
+                    else:
+                        await self._handle_turn(item)
+            except asyncio.CancelledError:
+                raise
+            except anthropic.APIError as exc:
+                log.error("Claude API error: %s", exc)
+                await self._fallback("trouble")
+            except Exception:
+                log.exception("turn failed")
+                await self._fallback("trouble")
+            if self.state.model_refused:
+                self.state.model_refused = False
+                await self._fallback("cant_help")
+            if not self.state.end and not self.state.transfer:
+                await self._call_too_long()
+            if await self._act_on_terminal():
+                return
+            if self.state.listen_requested:
+                await self._start_voice_message()
+
+    async def _next_item(self):
+        """The next thing from the caller. If they say nothing, ask once whether they're still there; if there's
+        still nothing, say goodbye, set the call to end and return None."""
+        lim = self.script.call_limits
+        loop = asyncio.get_running_loop()
+        asked = False
+        while True:
+            wait = lim.goodbye_after_s if asked else lim.reprompt_after_s
+            wait += self.sink.pending_ms() / 1000  # count from when the caller has heard us out
+            try:
+                return await asyncio.wait_for(self._utterances.get(), timeout=wait)
+            except TimeoutError:
+                pass
+            busy = (self._dictating or self._digits or self._finishing or self.sink.pending_ms() > 0
+                    or loop.time() - self._last_heard < wait)  # still talking, keying, or leaving a message
+            if busy:
+                continue
+            if not asked:
+                asked = True
+                self.state.add_action("silence", reprompted=True)
+                await self._speak_text(self.script.say(lim.reprompt_say))
+                continue
+            self.state.add_action("silence", ended_call=True)
+            await self._speak_text(self.script.say(lim.goodbye_say), protected=True)
+            self.state.end = {"outcome": "caller stopped responding", "urgency": self.state.urgency,
+                              "summary": "The caller stopped responding, so the call was ended."}
+            return None
+
+    async def _call_too_long(self) -> bool:
+        """Past the wrap-up time the model is told to finish; past the limit the call ends with a fixed line."""
+        lim = self.script.call_limits
+        minutes = self.state.elapsed() / 60
+        if minutes >= lim.max_call_min:
+            self.state.add_action("call_limit", minutes=round(minutes, 1))
+            await self._speak_text(self.script.say(lim.max_call_say), protected=True)
+            self.state.end = {"outcome": "call time limit reached", "urgency": self.state.urgency,
+                              "summary": "The call reached the time limit and was ended."}
+            return True
+        if minutes >= lim.wrap_up_after_min and not self._wrap_up_sent:
+            self._wrap_up_sent = True
+            self._pending_note = ("This call has gone on a long time. Wrap up now: take a message with what you have "
+                                  "(or transfer if the clinic is open and they need staff), then end the call.")
+        return False
+
+    async def _fallback(self, kind: str) -> None:
+        """The assistant can't go on. Open: fixed line, then transfer. Closed: fixed line, then a voice message
+        recorded by code, then goodbye. If a transfer then fails, the caller still gets the voice message."""
+        if self._finishing:
+            return
+        self._degraded = True
+        fb = self.script.fallbacks
+        open_now = self.script.is_open()
+        self.state.add_action("fallback", reason=kind, clinic_open=open_now)
+        if open_now:
+            await self._speak_text(self.script.say(getattr(fb, f"{kind}_open")), protected=True)
+            reason = "Assistant error" if kind == "trouble" else "Assistant could not handle the request"
+            self.state.transfer = {"reason": reason, "urgency": self.state.urgency}
+        else:
+            await self._speak_text(self.script.say(getattr(fb, f"{kind}_closed")), protected=True)
+            await self._start_voice_message()
+
+    async def _handle_turn(self, text: str, heard: bool = False) -> None:
+        if not heard:
+            self.state.add_line("caller", text)
+        hit = self.detector.check(text)
+        if hit:
+            log.warning("red flag %s matched %r", hit.flag_id, hit.matched_text)
+            self.state.red_flags.append(hit.flag_id)
+            self.state.add_action("red_flag", flag=hit.flag_id, matched=hit.matched_text)
+            self.state.note_urgency("emergency")
+            await self._emergency(text)
+            return
+        note, self._pending_note = self._pending_note, None
+        await self._speak(self.engine.respond(text, note=note))
+
+    # ---- voice messages (voicemail replacement) ----------------------------
+
+    async def _start_voice_message(self) -> None:
+        self.state.listen_requested = False
+        m = self.script.messages
+        loop = asyncio.get_running_loop()
+        self._dictating = True  # before the prompt, so words spoken over it are kept
+        self._dict_parts = []
+        self._dict_started = loop.time()
+        self._dict_at_s = self.state.elapsed()
+        self._dict_limit = loop.call_later(m.max_seconds, self._end_voice_message, "time limit reached")
+        self.state.add_action("voice_message_started")
+        await self._speak_text(m.start_say)
+        await self._wait_playback()
+        if self._dictating and self._dict_timer is None:  # they haven't started talking over the prompt
+            self._arm_voice_timer(m.no_speech_s, "caller said nothing")
+
+    def _arm_voice_timer(self, delay: float, reason: str) -> None:
+        if self._dict_timer:
+            self._dict_timer.cancel()
+        self._dict_timer = asyncio.get_running_loop().call_later(delay, self._end_voice_message, reason)
+
+    def _voice_words(self, text: str) -> None:
+        self.state.add_line("caller", text)
+        if self.detector.check(text):
+            self._dict_parts.append(text)
+            self._end_voice_message("emergency words")  # handled right away, not left in a mailbox
+            return
+        words, done = self.script.messages.strip_end_phrase(text)
+        if words:
+            self._dict_parts.append(words)
+        if done:
+            self._end_voice_message("caller said they were done")
+        else:
+            self._arm_voice_timer(self.script.messages.end_silence_s, "caller paused")
+
+    def _end_voice_message(self, reason: str) -> None:
+        if not self._dictating:
+            return
+        self._dictating = False
+        for t in (self._dict_timer, self._dict_limit):
+            if t:
+                t.cancel()
+        self._dict_timer = self._dict_limit = None
+        text = " ".join(self._dict_parts).strip()
+        seconds = round(asyncio.get_running_loop().time() - self._dict_started, 1)
+        vm = self.state.voice_message
+        if vm:  # the caller added to a message they already left
+            vm["text"] = f"{vm['text']} {text}".strip()
+            vm["duration_s"] = round(vm["duration_s"] + seconds, 1)
+            vm["ended_by"] = reason
+        elif text or self.state.voice_audio:
+            self.state.voice_message = {"text": text, "duration_s": seconds, "ended_by": reason, "at_s": self._dict_at_s}
+        self.state.add_action("voice_message", ended_by=reason, seconds=seconds, words=len(text.split()))
+        log.info("voice message ended (%s): %d words, %.0f s", reason, len(text.split()), seconds)
+        if not self._finishing:
+            self._idle.clear()
+            self._utterances.put_nowait(VoiceMessageDone(text, reason))
+
+    async def _handle_voice_message(self, done: "VoiceMessageDone") -> None:
+        if self.detector.check(done.text):
+            # Emergencies are handled now, not left in a mailbox; the words stay in the transcript.
+            self.state.voice_message, self.state.voice_audio = None, bytearray()
+            await self._handle_turn(done.text, heard=True)  # emergency path, same as if they'd said it to us
+            return
+        if self._degraded:  # no assistant: file the message as it is and end the call
+            fb, s = self.script.fallbacks, self.state
+            if s.voice_message:
+                ToolExecutor(self.pims, s, self.script).attach_voice_message({
+                    "topic": "Voice message", "mailbox": self.script.messages.default_id(),
+                    "message": s.voice_message["text"], "urgency": s.urgency, "callback_number": s.callback_number,
+                    "callback_confirmed": False, "taken_without_assistant": True,
+                })
+                await self._speak_text(self.script.say(fb.message_saved), protected=True)
+                outcome = "message taken (assistant unavailable)"
+            else:
+                await self._speak_text(self.script.say(fb.no_message), protected=True)
+                outcome = "no message left (assistant unavailable)"
+            s.end = {"outcome": outcome, "urgency": s.urgency,
+                     "summary": f"The assistant was unavailable; {outcome.split(' (')[0]}."}
+            return
+        if done.text:
+            said = f'[Voice message finished ({done.reason}). The caller said: "{done.text}"]'
+        else:
+            said = f"[Voice message finished ({done.reason}). The caller didn't say anything.]"
+        await self._speak(self.engine.respond(said))
+
+    def _save_unattached_messages(self) -> None:
+        """Before the records are written: keep a voice message the caller left without finishing, and
+        (if set) what a caller said before hanging up without leaving any message or request."""
+        s, m = self.state, self.script.messages
+        if s.voice_message:
+            ex = ToolExecutor(self.pims, s, self.script)
+            ex.attach_voice_message({
+                "topic": "Voice message", "mailbox": m.default_id(), "message": s.voice_message["text"],
+                "urgency": s.urgency, "callback_number": s.callback_number, "callback_confirmed": False,
+                "saved_on_hangup": True,
+            })
+        transferred = self.outcome.startswith("transferred")
+        if m.unfinished_calls and not s.requests and not transferred and not s.end:
+            words = " ".join(t for who, t in s.transcript if who == "caller").strip()
+            if len(words.split()) >= m.unfinished_min_words:
+                s.requests.append({
+                    "type": "unfinished", "topic": "Call ended before a message was taken", "mailbox": m.default_id(),
+                    "message": words, "urgency": s.urgency, "callback_number": s.callback_number,
+                })
+
+    async def _handle_keyed(self, digits: str) -> None:
+        text = f"[caller keyed in: {digits}]"
+        kp = self.script.keypad
+        if not kp.confirm:
+            await self._handle_turn(text)
+            return
+        # Read it back straight away (no model round trip); Claude handles the caller's yes or no.
+        self.state.add_line("caller", text)
+        self.state.add_action("keypad", digits=digits)
+        line, complete = kp.readback(digits)
+        if complete:
+            self.state.read_back.add(normalize_phone(digits))
+        self._add_context(text)
+        self.engine.messages.append({"role": "assistant", "content": line})
+        await self._speak_text(line, protected=True)
+
+    # ---- caller identity ---------------------------------------------------
+
+    def _record_caller_id(self, event: str, cid: CallerId) -> None:
+        self.state.caller_id_events.append(
+            {"event": event, "at": datetime.now(timezone.utc).isoformat(), **cid.as_dict()}
+        )
+
+    async def _lookup_caller(self) -> list:
+        """Look the caller up by caller ID. Internal extensions are never looked up."""
+        self.state.client, self.state.candidates = None, []
+        if not self.caller_id.external:
+            return []
+        try:
+            matches = await self.pims.find_clients_by_phone(self.caller_id.number)
+        except Exception:
+            log.exception("PIMS lookup failed")
+            matches = []
+        if len(matches) == 1:
+            self.state.client = matches[0]
+            self.state.identified_by = "caller ID"
+        else:
+            self.state.candidates = matches
+        return matches
+
+    def _greeting(self) -> str:
+        return self.script.fill(
+            self.script.greeting.known_caller if self.state.client else self.script.greeting.unknown_caller,
+            client_first_name=self.state.client.first_name if self.state.client else "",
+        )
+
+    async def _apply_caller_id(self, new: CallerId) -> None:
+        old = self.caller_id
+        if not identity_changed(old, new):
+            return
+        new_party = new.external and not old.external
+        if not new.external and old.external:
+            # A known caller turning into an extension (e.g. a staff member picked up): keep the caller's number.
+            self.state.add_line("system", f"PBX reported caller ID {new.describe()}; kept {old.number}")
+            return
+        self.caller_id = new
+        self.state.caller_number, self.state.caller_internal = new.number, new.internal
+        matches = await self._lookup_caller()
+        records = describe_clients(matches) if matches else "No client on file matches this caller ID."
+        self.state.add_line("system", f"caller ID changed from {old.describe()} to {new.describe()}")
+        if not new_party:
+            self._pending_note = (
+                f"The phone system updated the caller ID to {new.describe()}. Records: {records}"
+            )
+            return
+        greeting = self._greeting()
+        who = f"staff extension {old.number}" if old.number else "a staff member"
+        self._add_context(
+            "[Phone system update. This is not the caller speaking.]\n"
+            f"The call has just been transferred to you by {who}. You are now talking with a different person.\n"
+            f"Caller ID: {new.describe()}\n"
+            f"Records: {records}\n"
+            "Anything said before this point was with the staff member; use it only as background "
+            "(they may have told you the caller's name or reason for calling). Requests already recorded still stand.\n"
+            "The greeting that follows has already been spoken to the new caller."
+        )
+        self.engine.messages.append({"role": "assistant", "content": greeting})
+        await self._speak_text(greeting)
+
+    def _add_context(self, text: str) -> None:
+        msgs = self.engine.messages
+        if msgs and msgs[-1]["role"] == "user":
+            content = msgs[-1]["content"]
+            if isinstance(content, str):
+                msgs[-1]["content"] = content + "\n\n" + text
+            else:
+                msgs[-1]["content"] = [*content, {"type": "text", "text": text}]
+        else:
+            msgs.append({"role": "user", "content": text})
+
+    async def _emergency(self, caller_text: str) -> None:
+        er = self.script.emergency_response
+        open_now = self.script.is_open()
+        action = er.action_when_open if open_now else er.action_when_closed
+        line = self.script.say(er.say_when_open if open_now else er.say_when_closed)
+        self.state.add_action("emergency_response", clinic_open=open_now, action=action)
+        # Keep the model's history consistent with what was said, in case the call continues.
+        self.engine.messages.append({"role": "user", "content": caller_text})
+        self.engine.messages.append({"role": "assistant", "content": line})
+        await self._speak_text(line, protected=True)
+        if action == "transfer":
+            self.state.transfer = {"reason": f"Possible emergency ({caller_text[:120]})", "urgency": "emergency"}
+
+    async def _act_on_terminal(self) -> bool:
+        """Carry out a transfer or hang-up the model (or safety net) requested. True if the call is over."""
+        if self.state.transfer:
+            await self._wait_playback()
+            ok = False
+            if self.transfer_target:
+                self._handing_off = True
+                try:
+                    ok = await self.control.transfer(self.transfer_target)
+                except Exception:
+                    log.exception("transfer failed")
+                finally:
+                    self._handing_off = False
+            self.state.add_action("transfer", target=self.transfer_target, ok=ok,
+                                  reason=self.state.transfer.get("reason", ""), urgency=self.state.transfer.get("urgency", ""))
+            if ok:
+                self.outcome = f"transferred to staff: {self.state.transfer.get('reason', '')}"
+                await self.finish()
+                return True
+            if self._remote_gone:
+                self.outcome = "caller hung up during transfer"
+                await self.finish()
+                return True
+            urgency = self.state.transfer.get("urgency")
+            self.state.transfer = None
+            self.state.transfer_failed = True
+            fb = self.script.fallbacks
+            if self._degraded:
+                log.warning("transfer did not go through and the assistant is unavailable; taking a voice message")
+                await self._speak_text(self.script.say(fb.nobody_available), protected=True)
+                await self._start_voice_message()
+                return False
+            if urgency == "emergency":
+                # Fixed words, not the model's: where to go and the number, read twice.
+                log.warning("emergency transfer did not go through; giving the emergency referral")
+                line = self.script.say(self.script.emergency_response.say_when_transfer_fails)
+                await self._speak_text(line, protected=True)
+                self._pending_note = (f"The emergency transfer did not go through. The caller has already been "
+                                      f"told: \"{line}\" Help them with anything else briefly; don't keep them on "
+                                      "the line.")
+                return False
+            log.warning("transfer did not go through; continuing with the assistant")
+            try:
+                await self._speak(
+                    self.engine.respond(
+                        None,
+                        note="The transfer to staff did not go through; nobody is available right now. "
+                        "Tell the caller, and take a message with request details or give the emergency referral "
+                        "if urgent.",
+                    )
+                )
+            except Exception:
+                log.exception("assistant unavailable after a failed transfer")
+                self._degraded = True
+                await self._speak_text(self.script.say(fb.nobody_available), protected=True)
+                await self._start_voice_message()
+                return False
+            return await self._act_on_terminal() if (self.state.end or self.state.transfer) else False
+        if self.state.end:
+            await self._wait_playback()
+            self.outcome = self.state.end.get("outcome", "completed")
+            try:
+                await self.control.hangup()
+            finally:
+                await self.finish()
+            return True
+        return False
+
+    # ---- speech output -----------------------------------------------------
+
+    async def _speak_text(self, text: str, protected: bool = False) -> None:
+        async def one() -> AsyncIterator[str]:
+            yield text
+
+        await self._speak(one(), protected=protected)
+
+    async def _speak(self, pieces: AsyncIterator[str], protected: bool = False) -> None:
+        self._interrupted = False
+        self._speaking = True
+        self._protected = protected
+        said: list[str] = []
+        try:
+            async for piece in pieces:
+                if self._interrupted:
+                    continue  # let the model finish its turn, but stop talking
+                said.append(piece)
+                async for pcm in self.tts.synthesize(piece):
+                    if self._interrupted:
+                        break
+                    self.sink.write(pcm)
+        finally:
+            if said:
+                text = " ".join(said) + (" [interrupted]" if self._interrupted else "")
+                self.state.add_line("agent", text)
+                log.debug("agent: %s", text)
+            asyncio.get_running_loop().call_later(0.0, self._mark_idle)
+
+    def _mark_idle(self) -> None:
+        self._speaking = self.sink.pending_ms() > 0
+
+    async def _wait_playback(self, timeout_s: float = 30.0) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_s
+        while self.sink.pending_ms() > 0 and loop.time() < deadline:
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(self.playback_settle_s)
+
+    # ---- context and records -----------------------------------------------
+
+    def _call_context(self, matches) -> str:
+        now = self.script.now()
+        open_now = self.script.is_open(now)
+        hours_today = self.script.clinic.hours.get(now.strftime("%A").lower(), "Closed")
+        status = f"open (today's hours {hours_today})" if open_now else f"closed (today's hours: {hours_today})"
+        if _parse_hours(hours_today) is None:
+            status = "closed today"
+        if not open_now:
+            status += ". Nobody is there to take a transfer; offer to take a message instead"
+        records = describe_clients(matches) if matches else "No client on file matches this caller ID."
+        return (
+            "[Call context from the clinic system. This is not the caller speaking.]\n"
+            f"Current time: {now.strftime('%A, %B %-d, %Y, %-I:%M %p')}\n"
+            f"Clinic status: {status}\n"
+            + ("" if open_now else f"The clinic next opens: {self.script.next_open_phrase(now)}\n")
+            + f"Caller ID: {self.caller_id.describe()}\n"
+            f"Records: {records}\n"
+            f"{self._caller_id_guidance()}"
+            "The greeting that follows has already been spoken to the caller."
+        )
+
+    def _caller_id_guidance(self) -> str:
+        if self.caller_id.internal:
+            return (
+                "Note: this caller ID is an internal extension, so a staff member transferred the call (or is "
+                "calling themselves). It says nothing about the caller. Ask for the phone number on their account "
+                "(they can say it or key it in) and use lookup_client, and ask for a callback number before taking a "
+                "message.\n"
+            )
+        if not self.caller_id.number:
+            return "Note: the caller ID is withheld. Ask for the phone number on their account and use lookup_client.\n"
+        return ""
+
+    async def _write_records(self) -> None:
+        self._save_unattached_messages()
+        s = self.state
+        end = s.end or {}
+        summary = end.get("summary") or self._fallback_summary()
+        patient_ids = list(dict.fromkeys(r.get("patient_id") for r in s.requests if r.get("patient_id")))
+        comm = Communication(
+            client_id=s.client.id if s.client else None,
+            patient_ids=patient_ids,
+            caller_number=s.caller_number,
+            started_at=s.started_at,
+            ended_at=datetime.now(timezone.utc),
+            summary=summary,
+            urgency=end.get("urgency", s.urgency),
+            reason=end.get("flow", ""),
+            outcome=self.outcome,
+            transcript=s.transcript_text(),
+            requests=s.requests,
+        )
+        record_id = ""
+        try:
+            record_id = await self.pims.log_communication(comm)
+        except Exception:
+            log.exception("could not log the communication to the PIMS")
+
+        log_dir = self.settings.resolve(self.settings.call_log_dir)
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            # A short tag from the SIP Call-ID keeps two calls in the same second (or from the same number) apart.
+            tag = hashlib.sha256((self.call_ref or os.urandom(8).hex()).encode()).hexdigest()[:6]
+            stem = f"{s.started_at.strftime('%Y%m%dT%H%M%S')}_{s.caller_number or 'unknown'}_{tag}"
+            name = f"{stem}.json"
+            requests = [dict(r) for r in s.requests]
+            for i, pcm in s.message_audio.items():
+                audio_name = f"{stem}_msg{i + 1}.wav"
+                _write_wav(Path(log_dir) / audio_name, pcm)
+                requests[i]["audio"] = audio_name
+            payload = {
+                **json.loads(comm.model_dump_json()),
+                "pims_record_id": record_id,
+                "red_flags": s.red_flags,
+                "answers": end.get("answers", []),
+                "call_ref": self.call_ref,
+                "duration_s": round((comm.ended_at - comm.started_at).total_seconds(), 1),
+                "client": {"id": s.client.id, "name": f"{s.client.first_name} {s.client.last_name}",
+                           "identified_by": s.identified_by} if s.client else None,
+                "pets": [{"id": p.id, "name": p.name, "species": p.species} for p in (s.client.patients if s.client else [])],
+                "transfer": s.transfer,
+                "actions": s.actions,
+                "transcript_lines": [
+                    {"at_s": at, "speaker": who, "text": text}
+                    for (who, text), at in zip(s.transcript, s.transcript_at)
+                ],
+                "caller_id": self.state.caller_id_events,
+                "requests": requests,
+                "llm_usage": self.engine.usage,
+            }
+            (Path(log_dir) / name).write_text(json.dumps(payload, indent=2))
+        except Exception:
+            log.exception("could not write the call log")
+            return
+        try:
+            started_local = s.started_at.astimezone(ZoneInfo(self.script.clinic.timezone))
+            sent = await self.alerts.call_finished(payload, stem, self.script.is_open(started_local))
+            if sent:
+                payload["alerts"] = sent
+                (Path(log_dir) / name).write_text(json.dumps(payload, indent=2))
+        except Exception:
+            log.exception("could not send alerts")
+        try:
+            prune_now_and_then(Path(log_dir), self.settings.keep_call_records_days)
+        except Exception:
+            log.exception("could not remove old call records")
+
+    def _fallback_summary(self) -> str:
+        if self.state.transfer or self.outcome.startswith("transferred"):
+            return f"Call transferred to staff. {self.outcome}"
+        last = " / ".join(t for who, t in self.state.transcript[-4:] if who == "caller")
+        return f"Call ended before the assistant finished ({self.outcome or 'no outcome'}). Last caller words: {last}"
+
+
+def _write_wav(path: Path, pcm: bytes) -> None:
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SAMPLE_RATE)
+        w.writeframes(pcm)
+
+
+@dataclass
+class VoiceMessageDone:
+    """The caller finished leaving a voice message."""
+
+    text: str
+    reason: str
+
+
+@dataclass
+class KeyedEntry:
+    """A number the caller entered on the keypad."""
+
+    digits: str
+
+
+def _merge_utterances(batch: list) -> list:
+    """Join consecutive caller utterances that arrived while we were busy; keep identity updates in order."""
+    out: list = []
+    for item in batch:
+        if isinstance(item, str) and out and isinstance(out[-1], str):
+            out[-1] += " " + item
+        else:
+            out.append(item)
+    return out

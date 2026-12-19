@@ -1,0 +1,306 @@
+"""Call-records web page: a list of calls with summaries and actions, and a page per call.
+
+Read-only, with no sign-in of its own: it is meant to sit behind the clinic's reverse proxy, which does TLS
+and allows clinic IP addresses only. Don't expose its port any other way.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import date
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
+from zoneinfo import ZoneInfo
+
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+from starlette.templating import Jinja2Templates
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from .. import script_edit
+from ..config import Settings
+from ..script import Messages
+from .store import AUDIO_TYPES, ITEM_RE, KIND_LABELS, CallStore, ReadState
+
+HERE = Path(__file__).parent
+SECURITY_HEADERS = [
+    (b"cache-control", b"no-store"),  # client and pet details: don't keep copies in browser caches
+    (b"x-frame-options", b"DENY"),
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"content-security-policy",
+     b"default-src 'self'; media-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'none'; "
+     b"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+]
+
+
+class SecurityHeadersMiddleware:
+    """Adds no-store, no-framing and a strict content policy to every response."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = list(message.get("headers", [])) + SECURITY_HEADERS
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+def _parse_day(value: str | None) -> date | None:
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError:
+        return None
+
+
+def _same_origin(request: Request) -> bool:
+    """Refuse state changes started by another website (the page has no sign-in to stop them)."""
+    if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+        return False
+    origin = request.headers.get("origin")
+    if origin and origin != "null":
+        hosts = {request.headers.get("host"), request.headers.get("x-forwarded-host")}
+        return urlsplit(origin).netloc in hosts
+    return True
+
+
+def _safe_next(value: str, default: str) -> str:
+    return value if value.startswith("/") and not value.startswith("//") and "\\" not in value else default
+
+
+def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = None) -> Starlette:
+    web = settings.web
+    messages = messages or Messages()
+    store = CallStore(settings.resolve(settings.call_log_dir), tz, messages.default_id())
+    read_state = ReadState(settings.resolve(web.inbox_db))
+    mailbox_names = {m.id: m.name for m in messages.mailboxes}
+    templates = Jinja2Templates(directory=str(HERE / "templates"))
+    templates.env.filters["phone"] = _phone_filter
+    templates.env.filters["mailbox"] = lambda i: mailbox_names.get(i, (i or "").replace("_", " ").capitalize())
+
+    def render(request: Request, name: str, read: dict, status_code: int = 200, **context) -> Response:
+        unread, urgent = store.unread_counts(read)
+        return templates.TemplateResponse(request, name, {"unread": unread, "urgent_unread": urgent, "read": read,
+                                                          "script_editor": web.script_editor, **context},
+                                          status_code=status_code)
+
+    async def index(request: Request) -> Response:
+        p = request.query_params
+        filters = {
+            "q": p.get("q", "").strip()[:100],
+            "urgency": p.get("urgency", "") if p.get("urgency") in ("emergency", "same_day", "routine") else "",
+            "outcome": p.get("outcome", "") if p.get("outcome") in ("transferred", "completed", "hung up") else "",
+            "from": p.get("from", ""),
+            "to": p.get("to", ""),
+        }
+        calls = store.search(filters["q"], filters["urgency"], filters["outcome"],
+                             _parse_day(filters["from"]), _parse_day(filters["to"]))
+        pages = max(1, math.ceil(len(calls) / web.page_size))
+        try:
+            page = min(max(1, int(p.get("page", "1"))), pages)
+        except ValueError:
+            page = 1
+        shown = calls[(page - 1) * web.page_size: page * web.page_size]
+        base_query = {k: v for k, v in filters.items() if v}
+        return render(request, "index.html", read_state.all(), **{
+            "calls": shown, "total": len(calls), "page": page, "pages": pages, "filters": filters,
+            "prev_url": "?" + urlencode({**base_query, "page": page - 1}) if page > 1 else "",
+            "next_url": "?" + urlencode({**base_query, "page": page + 1}) if page < pages else "",
+        })
+
+    async def detail(request: Request) -> Response:
+        rec = store.get(request.path_params["name"])
+        if rec is None:
+            return PlainTextResponse("Call not found", status_code=404)
+        read = read_state.all()
+        items = rec.inbox_items(store.default_mailbox)
+        for item in items:
+            item.read_at = read.get(item.id)
+        return render(request, "detail.html", read, **{
+            "call": rec, "items": items, "actions": rec.actions(), "transcript": rec.transcript(), "caller_ids": rec.caller_id(),
+            "audio": rec.audio_file() is not None, "recording_link": rec.recording_link(web.recording_link),
+        })
+
+    async def inbox(request: Request) -> Response:
+        p = request.query_params
+        view = "all" if p.get("view") == "all" else "unread"
+        filters = {
+            "view": view,
+            "mailbox": p.get("mailbox", "") if p.get("mailbox") in mailbox_names else "",
+            "urgency": p.get("urgency", "") if p.get("urgency") in ("emergency", "same_day", "routine") else "",
+            "kind": p.get("kind", "") if p.get("kind") in KIND_LABELS else "",
+            "q": p.get("q", "").strip()[:100],
+        }
+        read = read_state.all()
+        items = store.inbox(read, **filters)
+        pages = max(1, math.ceil(len(items) / web.page_size))
+        try:
+            page_no = min(max(1, int(p.get("page", "1"))), pages)
+        except ValueError:
+            page_no = 1
+        shown = items[(page_no - 1) * web.page_size: page_no * web.page_size]
+        base_query = {k: v for k, v in filters.items() if v and not (k == "view" and v == "unread")}
+        here = "/messages" + ("?" + urlencode({**base_query, "page": page_no}) if base_query or page_no > 1 else "")
+        return render(request, "messages.html", read, **{
+            "items": shown, "total": len(items), "page": page_no, "pages": pages, "filters": filters,
+            "mailboxes": messages.mailboxes, "kinds": KIND_LABELS, "here": here,
+            "prev_url": "?" + urlencode({**base_query, "page": page_no - 1}) if page_no > 1 else "",
+            "next_url": "?" + urlencode({**base_query, "page": page_no + 1}) if page_no < pages else "",
+        })
+
+    async def mark(request: Request) -> Response:
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused", status_code=403)
+        try:
+            declared = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > 64_000:
+            return PlainTextResponse("Too many items", status_code=413)
+        body = await request.body()
+        if len(body) > 64_000:
+            return PlainTextResponse("Too many items", status_code=413)
+        form = parse_qs(body.decode("utf-8", "replace"))
+        ids = [i for i in form.get("id", []) if ITEM_RE.match(i)]
+        state = (form.get("state") or [""])[0]
+        if not ids or state not in ("read", "unread"):
+            return PlainTextResponse("Nothing to mark", status_code=400)
+        read_state.mark(ids, state == "read")
+        return RedirectResponse(_safe_next((form.get("next") or [""])[0], "/messages"), status_code=303)
+
+    async def message_audio(request: Request) -> Response:
+        rec = store.get(request.path_params["name"])
+        f = rec.message_audio(request.path_params["index"]) if rec else None
+        if f is None:
+            return PlainTextResponse("No recording", status_code=404)
+        return FileResponse(f, media_type="audio/wav")
+
+    async def audio(request: Request) -> Response:
+        rec = store.get(request.path_params["name"])
+        f = rec.audio_file() if rec else None
+        if f is None:
+            return PlainTextResponse("No recording", status_code=404)
+        return FileResponse(f, media_type=AUDIO_TYPES[f.suffix])
+
+    script_path = settings.resolve(settings.script)
+    history_dir = settings.resolve(web.script_history_dir)
+
+    def script_page(request: Request, text: str, status: int = 200, **context) -> Response:
+        current = script_path.read_text() if script_path.exists() else ""
+        return render(request, "admin_script.html", read_state.all(), status_code=status, **{
+            "text": text, "base": script_edit.fingerprint(current), "history": script_edit.history(history_dir)[:30],
+            "path": settings.script, **context})
+
+    async def admin_script(request: Request) -> Response:
+        current = script_path.read_text() if script_path.exists() else ""
+        version = request.query_params.get("version", "")
+        if version:
+            if not script_edit.HISTORY_RE.match(version) or not (history_dir / version).is_file():
+                return PlainTextResponse("No such version", status_code=404)
+            text = (history_dir / version).read_text()
+            return script_page(request, text, loaded=version, diff=script_edit.diff(current, text),
+                               result=script_edit.check(text))
+        saved = request.query_params.get("saved", "")
+        return script_page(request, current, saved=saved if script_edit.HISTORY_RE.match(saved) or saved == "1" else "",
+                           result=script_edit.check(current))
+
+    async def admin_script_post(request: Request) -> Response:
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused", status_code=403)
+        limit = script_edit.MAX_BYTES * 4  # form encoding can triple the size
+        try:
+            if int(request.headers.get("content-length") or 0) > limit:
+                return PlainTextResponse("The script is too large", status_code=413)
+        except ValueError:
+            pass
+        body = await request.body()
+        if len(body) > limit:
+            return PlainTextResponse("The script is too large", status_code=413)
+        form = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+        text = script_edit.normalize((form.get("text") or [""])[0])
+        action = (form.get("action") or ["check"])[0]
+        base = (form.get("base") or [""])[0]
+        current = script_path.read_text() if script_path.exists() else ""
+        result = script_edit.check(text)
+        changes = script_edit.diff(current, text)
+        if action != "save":
+            return script_page(request, text, result=result, diff=changes, checked=True)
+        if base != script_edit.fingerprint(current):
+            return script_page(request, text, 409, result=result, diff=changes, conflict=True)
+        if not result.ok:
+            return script_page(request, text, 400, result=result, diff=changes, checked=True)
+        if text == current:
+            return RedirectResponse("/admin/script?saved=1", status_code=303)
+        who = request.client.host if request.client else ""
+        backup = script_edit.save(script_path, text, history_dir, who=who)
+        # The inbox's mailbox names follow the new script straight away.
+        mailbox_names.clear()
+        mailbox_names.update({m.id: m.name for m in result.script.messages.mailboxes})
+        store.default_mailbox = result.script.messages.default_id()
+        return RedirectResponse(f"/admin/script?saved={backup.name if backup else '1'}", status_code=303)
+
+    async def admin_history(request: Request) -> Response:
+        name = request.path_params["name"]
+        if not script_edit.HISTORY_RE.match(name) or not (history_dir / name).is_file():
+            return PlainTextResponse("No such version", status_code=404)
+        return PlainTextResponse((history_dir / name).read_text(),
+                                 headers={"content-disposition": f'attachment; filename="{name}"'})
+
+    async def raw(request: Request) -> Response:
+        rec = store.get(request.path_params["name"])
+        if rec is None:
+            return PlainTextResponse("Call not found", status_code=404)
+        return JSONResponse(rec.data, headers={"content-disposition": f'attachment; filename="{rec.name}.json"'})
+
+    routes = [
+        Route("/", index),
+        Route("/calls/{name}", detail),
+        Route("/calls/{name}/audio", audio),
+        Route("/calls/{name}/messages/{index:int}/audio", message_audio),
+        Route("/messages", inbox),
+        Route("/messages/mark", mark, methods=["POST"]),
+        Route("/calls/{name}/json", raw),
+        Mount("/static", StaticFiles(directory=str(HERE / "static")), name="static"),
+    ]
+    if web.script_editor:
+        routes += [
+            Route("/admin", lambda request: RedirectResponse("/admin/script", status_code=303)),
+            Route("/admin/script", admin_script),
+            Route("/admin/script", admin_script_post, methods=["POST"]),
+            Route("/admin/script/history/{name}", admin_history),
+        ]
+    middleware = [Middleware(SecurityHeadersMiddleware)]
+    if settings.web.allowed_hosts:  # refuse requests for other host names (DNS rebinding, stray proxies)
+        middleware.insert(0, Middleware(TrustedHostMiddleware, allowed_hosts=settings.web.allowed_hosts))
+    return Starlette(routes=routes, middleware=middleware)
+
+
+def _phone_filter(n: str) -> str:
+    d = "".join(c for c in (n or "") if c.isdigit())[-10:]
+    if len(d) == 10:
+        return f"({d[:3]}) {d[3:6]}-{d[6:]}"
+    return n or "Unknown caller"
+
+
+def serve(settings: Settings, tz: ZoneInfo, messages: Messages | None = None) -> None:
+    import uvicorn
+
+    web = settings.web
+    app = create_app(settings, tz, messages)
+    uvicorn.run(app, host=web.host, port=web.port, log_level="info",
+                proxy_headers=True, forwarded_allow_ips=web.forwarded_allow_ips)
+
+
+__all__ = ["create_app", "serve"]

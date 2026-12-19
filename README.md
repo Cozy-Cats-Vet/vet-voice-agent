@@ -1,0 +1,489 @@
+# Vet clinic AI phone agent: proof of concept
+
+The agent registers to the clinic PBX as an ordinary SIP extension. When the front desk transfers a call to it, it:
+
+1. Looks the caller up in the practice-management system (NectarVet) by caller ID.
+2. Greets them right away, by name if they're on file.
+3. Holds a conversation driven by `config/script.yaml`: picks the matching flow (sick pet, appointment, refill, general), asks that flow's questions, and follows the guidance written for each one.
+4. Watches for emergencies in two ways: red-flag phrases checked in code on every utterance, and the model's own triage.
+5. Takes appointment requests and messages, transfers to staff when needed, and logs the call to the client's NectarVet record.
+
+```
+ PBX ──SIP/RTP (G.711)──▶ pjsua2 agent ──8 kHz PCM──▶ Deepgram STT ──text──▶ red-flag check
+                                ▲                                              │
+                                │                                              ▼
+                          Deepgram TTS ◀──sentences── Claude Sonnet 5.5 ◀──▶ tools
+                                                                                │
+                                                     NectarVet (lookup, call note) ◀┘
+```
+
+## Model choice
+
+**Claude Sonnet 5.5** (`claude-sonnet-5-5`) at effort `low`:
+
+- **Accuracy:** it follows a long script reliably and calls tools accurately. For this kind of scripted triage the gain from Opus is small, and Opus costs about twice as much.
+- **Latency:** at `low` effort it skips extended thinking on most simple turns, so the first spoken words come quickly. Replies are streamed sentence by sentence into speech.
+- **Cost:** $2 / $10 per million input / output tokens; cached prompt reads are $0.10. The system prompt and tools are identical on every call, so they're served from the cache. Expect about 1.5–3¢ of LLM cost per minute of call (most of it output: replies plus thinking); with Deepgram speech in and out, about 3–5¢ a minute in total. Each call's token usage is saved in its JSON log.
+- **Server-side fallback** is on (`fallbacks: "default"`). If the model declines a request, the API retries it on a fallback model. If that also declines, the agent apologizes and transfers the caller to staff.
+
+You can change `llm.model` and `llm.effort` in `settings.yaml`. If triage quality falls short in testing, try effort `medium` first.
+
+**Consistency.** The model can't be made deterministic: Sonnet 5.5 doesn't accept `temperature`, `top_p` or `top_k`, and
+there is no seed. The API stops accepting them on every model from version 2026-10-21. Consistency comes from three places instead:
+- **Decisions in code:** red flags, booking safeguards, cats only, callback and keypad read-backs, and the new-client wording.
+- **A prescriptive prompt:** numbered `decision_rules`, fixed `phrases` for key moments, and example exchanges in `script.yaml`.
+- **Measurement:** `python -m vetagent consistency` (see [Consistency check](#consistency-check)).
+
+## Layout
+
+```
+config/script.yaml          what the agent says and asks: flows, questions, guidance, triage, red flags
+config/settings.example.yaml SIP, model, speech, NectarVet settings (copy to settings.yaml)
+config/mock_pims.yaml       fake clients/pets for testing without NectarVet
+src/vetagent/sip/agent.py   pjsua2 SIP user agent: registration, answer, audio bridge, blind transfer
+src/vetagent/sip/echo.py    no-cloud SIP smoke test (beep, echo, transfer)
+src/vetagent/callerid.py    caller ID from P-Asserted-Identity / Remote-Party-ID / From
+src/vetagent/session.py     one call: STT → safety → Claude → TTS, transfers, hang-up, call records
+src/vetagent/llm.py         Claude streaming + tool loop
+src/vetagent/tools.py       tools the model can call, per-call state
+src/vetagent/safety.py      red-flag detector
+src/vetagent/script.py      script model + system-prompt rendering
+src/vetagent/pims/          PIMS interface, mock, NectarVet GraphQL client
+src/vetagent/speech/        Deepgram streaming STT and Aura TTS
+src/vetagent/simulate.py    type-as-the-caller simulator
+```
+
+## Setup
+
+```bash
+cp .env.example .env                                 # ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, SIP_PASSWORD, NectarVet creds
+cp config/settings.example.yaml config/settings.yaml # PBX address, extension, transfer target
+pip install -e ".[dev]"
+```
+
+pjsua2, the PJSIP Python bindings, isn't on PyPI. The easiest route is Docker: `docker compose build` compiles it in `docker/Dockerfile`. To build it by hand, follow the steps in that file: configure, make, then `make` and `pip install .` in `pjsip-apps/src/swig/python`. Only the `run` and `sip-test` commands need it.
+
+### PBX (Grandstream UCM or any SIP PBX)
+
+1. Create an extension for the agent, e.g. 6100, allow **PCMU (G.711 μ-law)** only, and set a strong password.
+2. Allow blind transfer (REFER) from that extension, and set `sip.transfer_target` to the front desk or ring group.
+3. To take several calls at once, allow concurrent calls on the extension (and set `sip.max_concurrent_calls`).
+4. Run the agent on the same LAN as the PBX. Docker Compose uses host networking so SIP and RTP aren't NATed.
+5. Caller ID: on the agent's extension, turn on sending the caller's identity in **P-Asserted-Identity** or
+   **Remote-Party-ID**, and turn on connected-line / caller-ID updates. On a Grandstream UCM, look for "Send PAI",
+   "Send Remote Party ID" and caller-ID-update options on the extension; on Asterisk it's `send_pai=yes` or `send_rpid=yes`
+   (with `send_connected_line=yes`, the default). See [Caller ID on transferred calls](#caller-id-on-transferred-calls).
+6. Who may call the agent: it accepts calls (and caller-ID updates) only from `sip.allowed_sources`, which defaults to
+   the registrar's address. Anything else gets a 403, because the agent trusts the caller ID that comes with a call.
+   Also firewall the agent's SIP port to the PBX. Set `sip.realm` to the UCM's digest realm if you know it.
+7. Keypad entry: set the extension's DTMF mode to **RFC2833** (the Grandstream default) or **SIP INFO**. In-band DTMF
+   isn't detected. See [Keypad entry](#keypad-entry-dtmf).
+
+### Caller ID on transferred calls
+
+The agent reads the caller's number from P-Asserted-Identity first, then Remote-Party-ID, then From. Numbers with fewer
+than `sip.min_external_digits` digits (default 10) count as internal extensions, not the caller's phone.
+
+| How the call reaches the agent | What the agent sees | What it does |
+|---|---|---|
+| Direct, IVR or queue | The caller's number | Looks the caller up and greets them by name if found |
+| Blind transfer by staff | The caller's number (the PBX places a new call on their behalf) | Same as direct |
+| Attended transfer: staff call the agent first, then complete the transfer | First the staff extension, then, once the transfer completes, the caller's number in a re-INVITE or UPDATE (connected-line update) | During the staff part it treats the number as unknown and doesn't look it up. When the update arrives it stops talking, looks up the new number, greets the caller, and tells Claude that a new person is on the line. Anything staff said is kept as background |
+| Attended transfer, PBX sends no identity update | The staff extension only | Asks the caller for the phone number on their account and uses `lookup_client`. A message never gets the desk extension as its callback number |
+| Withheld caller ID | Nothing | Asks for the account phone number |
+
+Every identity the PBX sent, with the raw headers, goes into the call log under `caller_id`. `sip-test` logs the identity
+and the PIMS match for each call and update, so you can check your PBX's transfer types without cloud keys. In `simulate`,
+type `/callerid 4105550142` to play a hand-over.
+
+### Keypad entry (DTMF)
+
+Callers can say a phone number or enter it on the keypad, and the agent mentions both when it asks. Digits are collected
+until `#`, 10 digits (11 if the first is a 1), or a pause of `keypad.digit_timeout_s` (default 3 s). `*` starts over.
+The agent reads the number back straight away, without waiting on Claude: "I have four one zero, five five five, zero
+one four two. Is that right?" The digits are spoken as words in 3-3-4 groups, so the voice doesn't say "four hundred ten".
+Claude sees the entry as `[caller keyed in: 4105550142]` followed by that read-back as its own turn. It waits for the
+caller's yes before using the number for `lookup_client` or as a callback number, and asks for it again on a no. An entry
+shorter than `keypad.min_digits` (default 10) gets "I only got four one zero five. Please enter the full phone number,
+then press pound." Both lines are editable (`confirm_say`, `too_short_say`); `confirm: false` sends entries straight to
+Claude with no read-back. A key press also stops the agent talking, as speech does.
+
+**Callback numbers** for messages get the same read-back, however the number was given. `take_message` won't record
+until the number has been read back:
+- **Keyed in:** the automatic read-back above already counts, so it records on the caller's yes.
+- **Spoken:** the tool tells Claude to say "I have four four three, five five five, zero one nine nine. Is that right?"
+- **Caller ID** (no number given): "Is four one zero, five five five, zero one four two the best number to reach you?"
+
+Claude calls the tool again with `callback_confirmed: true` after the caller agrees. The flag is only accepted for a number
+that was actually read back on this call. A call from an internal extension has no caller ID to offer, so Claude asks for a
+number. The message record keeps `callback_confirmed`. Set `keypad.confirm_callback: false` to turn this off; the caller
+ID wording is `keypad.callback_caller_id_say`.
+
+Appointment requests from **callers not on file** get the same read-back. Without a confirmed callback number the request
+isn't recorded, and if there's no usable caller ID (for example, a desk transfer) Claude asks for a number. For clients on
+file nothing is asked: staff use the number in their record.
+
+### New clients
+
+Staff call every new client to register them and take payment, so the agent doesn't confirm a time for them. New clients
+can't use the booking tools anyway, because `request_slot` needs a matched client record. When the caller says they've
+never been to the clinic (`new_client: true` on `request_appointment`), the tool result gives Claude the `new_clients.say`
+text from `script.yaml`: a team member will call to register them and confirm the appointment, there's a one-time
+registration fee, and the appointment is prepaid. The appointment charge is refunded if they cancel more than 48 hours
+before the appointment; the registration fee isn't refundable.
+
+The agent never takes card details and doesn't quote amounts unless you fill in `new_clients.registration_fee` /
+`appointment_prepayment`. In NectarVet the call note starts with `ACTION: NEW CLIENT - call <number> to register…` so it
+stands out to staff. `enabled: false` turns keypad entry off
+and takes it out of the prompt.
+
+`sip-test` logs every key and each completed entry, with its PIMS match. In `simulate`, type `/keys 4105550142#`.
+
+## Commands
+
+```bash
+python -m vetagent prompt                  # print the system prompt rendered from script.yaml
+python -m vetagent check-script            # check script.yaml for mistakes (same checks as the Script page)
+python -m vetagent simulate                # type as the caller (real Claude, mock or real PIMS, no phone)
+python -m vetagent simulate --caller ""    # unknown caller
+python -m vetagent simulate --transfer-fails
+python -m vetagent simulate --caller 6000   # a staff extension (attended transfer); then type /callerid 4105550142
+                                           # /keys 4435550199 presses phone keys
+python -m vetagent lookup 4105550142       # check the PIMS lookup
+python -m vetagent nectarvet-note-types    # list NectarVet communication note types
+python -m vetagent nectarvet-appointment-types  # appointment type ids for booking.types
+python -m vetagent consistency --runs 5    # replay config/scenarios.yaml through Claude 5x each; compare decisions
+python -m vetagent test-alert after_hours   # post a test alert to the after-hours Chat space
+python -m vetagent web                     # call records page (serve it behind the reverse proxy)
+python -m vetagent sip-test                # register; answer with beep + echo; then transfer (no cloud keys needed)
+python -m vetagent run                     # the real agent
+```
+
+Suggested order: `prompt` → `simulate` (tune the script) → `sip-test` against the clinic PBX → `run` with test calls.
+
+### Cats-only practice
+
+`script.yaml` is set up for a cats-only clinic:
+- **Species:** `clinic.species_seen: ["cats"]` is enforced in code. `request_appointment` (which now records the species)
+  and the booking tools refuse any other animal; when the pet is on file, its record decides, not the model's guess. A
+  policy line tells the agent to explain kindly and suggest a general practice. Emergencies still get the referral.
+- **Questions:** the sick-cat flow asks about the litter box. The toxin question names lilies, flea products and string.
+  A cat not eating for 24 hours is same-day.
+- **Red flags** (checked in code on every utterance): urinary blockage now also matches "in and out of the litter box";
+  new flags cover back-leg paralysis (possible blood clot), swallowed string or thread, and open-mouth breathing or
+  panting; lily pollen or water, dog flea products, permethrin, acetaminophen and essential oils were added to toxins.
+  The dog bloat flag was removed.
+- **Booking types** are limited to cats. The mock clients' pets are all cats, and the speech keyterms are cat drugs and
+  terms.
+
+Have the medical director review the triage lists and red flags before go-live.
+
+## Call records page
+
+`python -m vetagent --settings config/settings.yaml web` serves a read-only page of the calls the agent has
+handled. It reads the JSON logs in `call_log_dir`. Install it with `pip install -e '.[web]'`.
+
+- **List.** Newest first: time, caller number, client and pet, urgency badge, the agent's summary, and chips
+  for what happened (appointment request, message, time requested, transferred, transfer failed, emergency,
+  hung up). You can search by number, client, pet or words in the summary, and filter by urgency, outcome
+  and date range.
+- **One call.** Summary and outcome, then **Actions taken** as a timeline with call times: caller ID
+  hand-overs, keyed numbers, emergency phrases and the response, transfers (including failed ones), and each
+  request or message with its details and callback number. A tool call the safeguards turned down appears as
+  "Not done" with the reason. Below that: the agent's transcript, the caller ID headers, and a link to
+  download the full JSON log.
+- **Recordings.** If a `.wav`, `.mp3` or `.ogg` file sits next to a call's JSON log (same name), the page
+  plays it. To link to the phone system's own recording or transcript page, set `web.recording_link` to its
+  URL with placeholders `{call_ref}` (SIP Call-ID), `{caller_number}`, `{date}`, `{time}` and
+  `{started_iso}`.
+- **Access.** The page has no sign-in of its own. The clinic's reverse proxy handles TLS and allows clinic IP
+  addresses only. The page shows client names, pets and transcripts, so make sure only the proxy can reach its
+  port: keep `web.host` at 127.0.0.1 when the proxy runs on the same machine, or otherwise firewall the port to
+  the proxy's address. Set `web.forwarded_allow_ips` to the proxy's address so logs show real client IPs. Pages
+  aren't cached and can't be framed, and everything callers said is escaped.
+
+### Script page (editing script.yaml)
+
+**Script** in the top bar opens `script.yaml` in an editor. Changes apply from the next call, because the agent
+re-reads the script for every call.
+
+- **Check** validates without saving and shows the changes against the live script. **Save** validates again and
+  only writes the file if everything passes:
+  - it's valid YAML with no key repeated in the same section (YAML would otherwise silently keep the last one)
+  - every setting name is one the agent knows, so a misspelled setting is caught instead of ignored
+  - every value has the right type and allowed value
+  - every red-flag pattern compiles, and the prompt and the emergency lines render
+- Sample values (the placeholder emergency hospital, the example clinic name) are shown as warnings, not errors.
+- **History.** Before each save the previous file is copied to `web.script_history_dir` (the last 100 are kept), and
+  a line goes into `changes.log` there with the time and the address it came from. Any earlier version can be loaded
+  back into the editor and saved again, or downloaded.
+- **Safe writes.** The new file is written to a temporary file and swapped in, so a call never reads half a
+  script. If someone else saved after you opened the page, your save is refused rather than overwriting theirs.
+- **Access.** There's no sign-in, so anyone who can open the page can change what the agent says. Limit `/admin`
+  at the reverse proxy to the computers that should have it, or set `web.script_editor: false`. The web process
+  needs write access to the config folder (the agent itself only reads it).
+- `python -m vetagent check-script` runs the same checks from the command line.
+
+## Messages (voicemail replacement)
+
+Messages take the place of the clinic's voicemail box. Set them up in the `messages:` section of
+`config/script.yaml`.
+
+- **Mailboxes.** Each message is filed in a mailbox (placeholders for now: Front desk, Medical team, and
+  Billing and records). The agent picks one from each mailbox's `covers` text. Anything that fits none goes to
+  `default_mailbox`, as do appointment requests and unfinished calls.
+- **Voice messages.** When a caller asks to leave a message or voicemail, the agent calls
+  `record_voice_message`. The clinic system then says `start_say` and listens without interrupting. The message
+  ends when the caller says one of the `end_phrases` ("that's all", "that is all", "end of message"; phrases
+  people say mid-message, like "I'm done", were removed), presses #, pauses for `end_silence_s` (8 s),
+  says nothing for `no_speech_s`, or reaches `max_seconds`. The caller's exact words are attached to the
+  message unchanged, and with `record_audio` so is their voice (a `.wav` next to the call log). The model only
+  writes the topic and a short summary. The agent then asks if there's anything to add (more can be added
+  to the same message) and confirms the callback number.
+- **Emergencies still come first.** Red-flag words said during a voice message end it and go to the
+  emergency path straight away (transfer while open, referral when closed). They are not left in a mailbox.
+- **Hang-ups never lose a message.** If the caller hangs up mid-message, what they said and the recording
+  are saved as a message, marked "saved on hang-up", with the caller ID as the callback number. With
+  `unfinished_calls`, a caller who hangs up before any message, request or transfer still shows up in the
+  inbox as "Call ended early", with everything they said, as long as they said at least
+  `unfinished_min_words` words.
+- **Inbox.** On the web page, **Messages** shows unread items first, with same-day and emergency items at
+  the top, highlighted. The badge in the top bar counts unread items and turns red when any are urgent. Each
+  item shows the mailbox, the callback number (and whether the caller confirmed it), the summary, the
+  caller's own words and a player for their recording. **Mark read** and **Mark unread** move items between
+  the Unread and All tabs, and you can mark everything on screen read at once. Filters cover mailbox, type
+  (message, appointment request, time requested, call ended early), urgency and search. The calls list shows
+  "N unread messages" on each call, and each call's page has its messages at the top. Read state is kept in
+  `web.inbox_db` (SQLite). There's no sign-in, so read and unread aren't tied to a person.
+
+## Alerts (Google Chat)
+
+When an urgent message comes in, the agent posts it to a Google Chat space. There are two routes: one for
+calls that start while the clinic is open (`alerts.open_hours`) and one for calls while it's closed
+(`alerts.after_hours`). Open or closed is decided from the clinic hours in `script.yaml`. Each route has its
+own space and rules, so office-hours alerts can go to the front-desk space and after-hours alerts to whoever
+is on call.
+
+1. In each Google Chat space: **Apps & integrations > Webhooks > Add webhook**. Your Google Workspace admin
+   may need to allow webhooks.
+2. Put the URLs in `.env` as `GOOGLE_CHAT_WEBHOOK_OPEN_HOURS` and `GOOGLE_CHAT_WEBHOOK_AFTER_HOURS`. They are
+   secrets, because anyone with one can post in that space. They're never logged. Leave one blank to turn
+   that route off; both can point to the same space.
+3. Set `web.public_url` to the page's address through the reverse proxy, so alerts link to the call.
+4. Check each route with `python -m vetagent test-alert open_hours` and `test-alert after_hours`.
+
+Each route has these settings:
+
+- `urgencies`: which urgencies alert (default emergency and same day).
+- `kinds`: which kinds alert (message, unfinished call, appointment request, time request).
+- `emergency_calls`: also alert after any call with emergency signs, even if it was transferred or referred
+  to the ER, with the outcome.
+- `include_details`:
+  - With it on (the default), the alert shows the caller, callback number, pet, the summary, the caller's
+    own words and a link to the call.
+  - With it off, the alert says only "same-day voice message, Front desk" and links to the inbox, because
+    call page addresses contain the caller's number.
+
+`alerts.thread: day` keeps each day's alerts in one thread per space. What callers said is cleaned so it
+can't add links or @-mention people. A failed post is retried (except when Google says the webhook doesn't
+exist), and the outcome is saved in the call log under `alerts`. Alerts never hold up or break call handling.
+
+## Consistency check
+
+```bash
+python -m vetagent consistency --runs 5                 # every scenario in config/scenarios.yaml
+python -m vetagent consistency --runs 10 --only sick_same_day
+```
+
+Each scenario is a scripted call: caller ID, a fixed clinic time (so open/closed never depends on when you run it) and
+what the caller says turn by turn. Keypad presses and PBX caller-ID updates can be scripted too. Every run goes through
+the real model with the real script and tools, against the mock PIMS and a temporary log folder, so nothing reaches
+NectarVet. For each scenario the report lists how often the runs agreed on each decision:
+- the flow
+- the urgency
+- the outcome (transferred, ended, or still talking)
+- the tools called, in order (`!` marks a refused call)
+- what was recorded for staff
+- red flags
+
+It also shows how often the runs matched the scenario's `expect` values. Wording isn't compared. The full JSON report with
+every transcript goes to `logs/consistency/`. The command exits non-zero if any scenario varied or missed an expectation,
+so it can run before each script change goes live.
+
+The ten starter scenarios cover booking, a same-day sick cat (transferred while open, an urgent message on Sunday), emergencies open and closed, a refill, a new client, a
+dog caller, a desk transfer with a keyed callback number, and a price question that must not be guessed. Only list in
+`expect` what the clinic has decided is correct. Each run costs about as much as a short call, so 9 scenarios × 5 runs is
+on the order of $1–2 (10 × 5 a bit more).
+
+When a decision varies, read the transcripts. Then tighten the matching flow, triage item or decision rule, or move
+that decision into code.
+
+## Editing the script
+
+Everything in `config/script.yaml` is plain text meant for clinic staff to edit:
+
+- `flows`: each flow has `when` (when it applies), ordered `questions` (`ask` plus optional `guidance`), and `completion` (what to do at the end). Add a flow by copying one.
+- `triage`: examples for each urgency level. The model uses these to classify the call.
+- `red_flags`: regular expressions checked in code before the model runs. A match triggers `emergency_response` immediately: transfer during open hours, or the ER referral after hours (configurable).
+- `rules` and `style`: hard rules and how the agent should sound.
+- `decision_rules`: numbered steps the model follows to choose a flow, the question order, urgency (from the triage lists
+  only; the more urgent level when in doubt; never lowered), and what to do when it doesn't know (say so, offer a
+  message, never guess).
+- `phrases`: exact sentences for key moments (before a transfer, after a request or message is recorded, when the agent
+  didn't understand, when it can't help).
+- `messages`: mailboxes (who returns which calls), voice-message settings, and whether unfinished calls go to the
+  inbox. See [Messages](#messages-voicemail-replacement).
+- `examples`: short example exchanges showing order and tone. Keep them in step with the flows; a test checks that the
+  sick-cat example follows the flow's question order.
+
+The script is reloaded for every call, so edits apply without a restart. **The clinic's medical director should review the triage lists and red flags before real callers use this.**
+
+## NectarVet
+
+The adapter (`pims/nectarvet.py`) follows https://docs.nectarvet.com/: a GraphQL endpoint at `{host}/graphql`, OAuth client-credentials tokens from `{host}/api/public/oauth/token` (valid 15 minutes, cached and renewed automatically), and the `X-Auth-Type: server` and `X-Clinic-Name` headers on every call. A missing permission comes back as HTTP 200 with an `errors` list, so the adapter checks that list on every response.
+
+Calls used:
+
+| Purpose | GraphQL operation |
+|---|---|
+| Caller ID lookup | `clientsByPhoneNum(phoneNumber)` |
+| Name lookup | `clientSearch(filter: {search})` |
+| Pets for a client | `clientPatients(clientId)` (inactive/deceased filtered out) |
+| Log the call | `addCommunication(input: CommunicationCreateSchema)` |
+
+To turn it on:
+
+1. Get sandbox `client_id`/`client_secret` from NectarVet. The sandbox host is `https://qa.nectar.vet` and the clinic code is `8z85zc`.
+2. Ask NectarVet to grant read access to clients and patients and write access to communications.
+3. In the clinic's NectarVet: *Settings > Integrations & Imaging > Third-Party Services*, enable the integration.
+4. Create (or pick) a staff user to file the AI's call notes under, and set its id as `pims.nectarvet.employee_id`. `addCommunication` requires an employee.
+5. Run `python -m vetagent nectarvet-note-types` and set `communication_type` to the phone-call key (default `PHONE`).
+6. Set `pims.provider: nectarvet`.
+
+Still to confirm in the sandbox (marked `VERIFY` in the code): the phone format `clientsByPhoneNum` expects (digits only is assumed), and whether `addCommunication.patientId` takes `PatientSchema.id` or `patientId`.
+
+**MCP:** NectarVet says an MCP endpoint is coming. When it ships, there are two ways to use it:
+
+- Keep the fixed calls (caller ID lookup before the greeting, the call note after hang-up) in code, and implement `PimsClient` over MCP. This is predictable and adds no model round-trips.
+- Expose selected NectarVet tools to Claude through the API's MCP connector, for open-ended questions ("when is Miso's next appointment?"). Limit it to an allowlist of read-only tools.
+
+I'd recommend doing the first, and the second only where it clearly helps.
+
+## Same-day problems
+
+Same-day problems go to staff. **While the clinic is open**, the agent transfers the call (`transfer_to_staff`, urgency
+`same_day`) after saying the same-day sentence from `phrases`. **When the clinic is closed, or if the transfer didn't go
+through**, it takes an urgent message (urgency `same_day`) with the symptoms in the caller's words. It says the team
+will call back as soon as possible and points to the emergency hospital if the cat gets worse. This is enforced in
+code: `request_appointment` and the booking tools refuse anything same-day and say which of the two to do. Once a call
+reaches same-day it can't be lowered, so a later "routine" request on the same call is refused too.
+
+## When things go wrong, after hours, and long or silent calls
+
+- **After hours, nobody gets transferred.** `transfer_to_staff` is refused in code while the clinic is closed. The
+  agent says the team has gone home and offers a message (`fallbacks.staff_gone_home`). The one exception is an
+  emergency when `emergency_response.action_when_closed` is `transfer` (an on-call setup). The call context also tells
+  the model the clinic is closed and when it next opens.
+- **Emergency hospital.** `clinic.emergency_hospital` (name, address, phone, hours) is spoken word for word by code in
+  the after-hours referral, with the number read twice. It is still a PLACEHOLDER; `run` logs an error at startup while
+  it or the clinic's own name and phone still look like sample data.
+- **If the emergency transfer fails**, the caller hears `emergency_response.say_when_transfer_fails` (where to go and
+  the number), not words improvised by the model.
+- **If Claude is down or declines a request**, the caller hears a fixed line from `fallbacks`. While open, they're
+  transferred. While closed, or if that transfer fails too, they're asked to leave a voice message, which code records
+  and files without the model, and the call ends politely. A caller is never left in silence.
+- **Lines that can't be talked over:** emergency instructions, keypad read-backs and these fixed lines play to the end
+  even if the caller speaks or presses a key.
+- **Silence.** If the caller says nothing for `call_limits.reprompt_after_s` after the agent finishes, it asks "Are you
+  still there?" once. If there is still nothing, it says goodbye and hangs up; anything already said is kept in the
+  inbox.
+- **Long calls.** After `wrap_up_after_min` (10) the model is told to wrap up. At `max_call_min` (15) a fixed line ends
+  the call.
+- **Callback promises.** The agent tells callers only what `messages.callback_when_open` and `callback_when_closed`
+  say ("after we open tomorrow at 8 AM"). Set these to what the team can actually keep.
+- **End of life.** A `pet_passed` flow handles a cat that has died, euthanasia and aftercare. It asks no triage
+  questions, offers sympathy once, and asks staff to stop reminders. Have the team review the wording.
+- **Someone calling for another person's cat** (family, pet sitter): the agent helps and notes the caller's name and
+  relationship. It reads nothing from the records to them.
+
+## Privacy and data handling
+
+- **What the model sees from the records:** only the client's name and id and each pet's name, species and whether an
+  appointment is booked. Staff alerts, birth dates, visit history and appointment times are never sent to the model.
+- **Looking a caller up** needs the account phone number, or the last name together with the cat's name. A name alone
+  finds nothing. When a search doesn't come down to exactly one record, the reply names nobody, so callers can't fish
+  for who is a client. The call page shows how a caller was matched (caller ID, phone number, or name and cat), which
+  is not proof of identity.
+- **Files:** the agent runs with umask 077, so call records, recordings and the inbox database are readable only by
+  its own user. Set `keep_call_records_days` to delete records and recordings after that many days (0 keeps them).
+  `config/settings.yaml` and `.env` are git-ignored.
+- **Logs:** what callers say and key in is logged only with `-v` (debug). Normal logs carry call events and numbers;
+  the full transcript lives in the call record. Google Chat webhook URLs are never logged.
+- **Web page:** besides the reverse proxy, you can set `web.allowed_hosts` so the page answers only to its own name.
+
+## Booking (requests wait for staff approval)
+
+The agent can offer real open times and request one, but it never books outright. Each request is created in NectarVet with `addOnlineAppointment` and status `ONLINE_REQUESTED`, the same as NectarVet's own online-booking requests. Staff accept or move it, and the caller is told the time is *requested* and that the team will confirm.
+
+How it works on a call: the model calls `find_slots`, which returns up to 3 options (spread across days) with ids such as `S1`. The caller picks one, and the model calls `request_slot`. The request carries the chief complaint, the caller's other acceptable times, and a staff note saying it needs approval. The call note logged to NectarVet afterwards lists the request.
+
+Safeguards, enforced in `tools.py` rather than left to the prompt:
+
+| Rule | What happens instead |
+|---|---|
+| Only the types in `booking.types` (allow-list, optional species limits) | take a message |
+| Only species in `clinic.species_seen` (cats) | explain the clinic only sees cats; emergency referral if urgent |
+| Only for callers matched in the records, and only their own pets | `lookup_client`, or take a message |
+| Never for emergencies (model urgency, earlier tool urgency, or any red flag) | emergency flow |
+| Same-day only if `allowed_urgencies` includes it (off: same-day problems go to staff) | transfer while open, urgent message when closed |
+| Chosen slot re-checked right before the request is created | "just taken", offer others |
+| One request per pet per call; slot ids only from the latest search | message for changes |
+| Lead time (`min_lead_minutes`) and horizon (`search_days`) | asks for other dates |
+
+All checks run again at `request_slot`, so an emergency mentioned after times were offered still blocks the request.
+
+Setup: run `python -m vetagent nectarvet-appointment-types` and copy each allowed type's id into `booking.types[].pims_type_id`. Avoid types marked DEPOSIT, because NectarVet requires a payment for those. Set `booking.enabled: false` to turn booking off; the agent then only takes callback requests.
+
+Still to confirm in the sandbox (marked `VERIFY` in the code):
+- that these requests appear in NectarVet's online-request queue for approval
+- whether `getAvailableAppointmentSlots` returns individual slots or wider availability windows (both are handled)
+- whether NectarVet notifies the client when staff approve, or whether staff need to follow up
+- the appointment permissions the key needs
+
+## What has been tested
+
+- **`pytest`: 247 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+  - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
+    transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
+  - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
+    with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
+    call time limit, and the startup warning for sample values.
+  - **Red flags:** a must-match and a must-not-match list of cat phrasings (such as "he stopped breathing" matching
+    while "no straining in the litter box" doesn't), and cat words such as kitten, kitty and feline.
+  - **Caller ID and keypad:** SIP header parsing, internal-extension callers, the attended-transfer hand-over, only the
+    PBX allowed to send calls, cleaned display names, keypad entry (`#`, digit count, timeout, `*` to start over with a
+    spoken prompt, read-back, too-short prompt, barge-in), callback read-back.
+  - **Records and privacy:** lookups (phone, or last name with cat's name; a name alone refused; shared numbers name
+    nobody), hidden record fields, new-client wording, the cats-only rules, record retention.
+  - **Booking:** every safeguard and the NectarVet slot and request calls.
+  - **Messages:** words and recording attached, ending by phrase, #, pause or silence, hang-ups, emergency words during
+    a message, unfinished calls, mailboxes.
+  - **Alerts:** office-hours and after-hours routes, rules, minimal mode, emergency alerts, retries, threading, the
+    webhook URL kept out of logs.
+  - **Web page:** the inbox (ordering, read/unread, filters, audio, cross-site and oversized requests, unsafe
+    redirects), the calls list, search, filters, paging, actions, recordings, escaping, unsafe file names, the host
+    check, records from two calls in the same second, and the Script page (check vs save, invalid YAML, repeated
+    keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save).
+  - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
+    consistency runner (scoring, pinned clock, starter scenarios valid).
+  - **NectarVet client** against a mock shaped like the docs: field mapping, tokens, permission errors,
+    `addCommunication`.
+- **SIP against a local Asterisk PBX** (`sip-test` mode): registration, answering, two-way audio (beep and echo), and
+  blind transfer to the "front desk" extension. A call from an address outside `sip.allowed_sources` was refused with
+  403.
+- **Caller ID against the same Asterisk:** direct call, blind transfer (REFER) and attended transfer (REFER with
+  Replaces). Updates arrived as P-Asserted-Identity via re-INVITE, and as Remote-Party-ID via re-INVITE or UPDATE; all
+  were picked up. With no identity headers, the agent stayed on "internal extension" as intended.
+- **Keypad against the same Asterisk:** RFC 2833 and SIP INFO both delivered every key exactly once.
+- **Not yet tested against the live services:** Claude, Deepgram and NectarVet weren't reachable from the build
+  environment. Run `simulate` with your Anthropic key first, then `run` with Deepgram.

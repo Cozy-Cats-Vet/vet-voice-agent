@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Messages{% endblock %}
+{% block body %}
+<div class="tabs">
+  <a href="/messages" class="{% if filters.view == 'unread' %}on{% endif %}">Unread{% if unread %} ({{ unread }}){% endif %}</a>
+  <a href="/messages?view=all" class="{% if filters.view == 'all' %}on{% endif %}">All</a>
+</div>
+<form class="filters" method="get" action="/messages">
+  {% if filters.view == "all" %}<input type="hidden" name="view" value="all">{% endif %}
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Number, client, pet or words" aria-label="Search">
+  <select name="mailbox" aria-label="Mailbox">
+    <option value="">All mailboxes</option>
+    {% for m in mailboxes %}<option value="{{ m.id }}" {% if filters.mailbox == m.id %}selected{% endif %}>{{ m.name }}</option>{% endfor %}
+  </select>
+  <select name="kind" aria-label="Type">
+    <option value="">All types</option>
+    {% for k, label in kinds.items() %}<option value="{{ k }}" {% if filters.kind == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  <select name="urgency" aria-label="Urgency">
+    <option value="">Any urgency</option>
+    {% for v, label in [("emergency","Emergency"),("same_day","Same day"),("routine","Routine")] %}
+    <option value="{{ v }}" {% if filters.urgency == v %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <button type="submit">Filter</button>
+</form>
+
+<div class="inbox-bar">
+  <p class="count">{{ total }} {{ "unread " if filters.view == "unread" else "" }}item{{ "" if total == 1 else "s" }}{% if pages > 1 %} · page {{ page }} of {{ pages }}{% endif %}</p>
+  {% set unread_shown = items | rejectattr("is_read") | list %}
+  {% if unread_shown %}
+  <form method="post" action="/messages/mark">
+    {% for i in unread_shown %}<input type="hidden" name="id" value="{{ i.id }}">{% endfor %}
+    <input type="hidden" name="state" value="read"><input type="hidden" name="next" value="{{ here }}">
+    <button type="submit" class="secondary">Mark these {{ unread_shown | length }} read</button>
+  </form>
+  {% endif %}
+</div>
+
+{% if not items %}
+<p class="empty">{{ "No unread messages." if filters.view == "unread" else "No messages match." }}</p>
+{% endif %}
+{% for item in items %}{% with next_url=here, show_call_link=true %}{% include "_item.html" %}{% endwith %}{% endfor %}
+
+{% if pages > 1 %}
+<nav class="pager">
+  {% if prev_url %}<a href="{{ prev_url }}">← Previous</a>{% endif %}
+  {% if next_url %}<a href="{{ next_url }}">Next →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

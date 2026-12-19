@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Script{% endblock %}
+{% block body %}
+<h1>Script</h1>
+<p class="sub">Edit <code>{{ path }}</code>, the script the phone agent follows. Changes apply from the next call.
+Every save keeps the previous version below. The vet should review any change to triage, red flags or medical wording.</p>
+
+{% if saved %}<div class="notice ok">Saved.{% if saved != "1" %} The previous version is kept as {{ saved }}.{% endif %}</div>{% endif %}
+{% if loaded %}<div class="notice">Loaded the earlier version <strong>{{ loaded }}</strong> into the editor. It isn't live until you save it.</div>{% endif %}
+{% if conflict %}<div class="notice bad">Not saved: the script was changed by someone else after you opened it. Your text is still below; compare it with the changes shown, then open the page again to start from the latest version.</div>{% endif %}
+
+{% if result %}
+  {% if result.errors %}
+  <div class="notice bad"><strong>{% if checked or conflict %}This can't be saved yet:{% else %}The current script has problems:{% endif %}</strong>
+    <ul class="plain">{% for e in result.errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% elif checked %}
+  <div class="notice ok">Valid. The script loads, every red-flag pattern compiles and the prompt renders.</div>
+  {% endif %}
+  {% if result.warnings %}
+  <div class="notice warn"><strong>Check before go-live:</strong>
+    <ul class="plain">{% for w in result.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>
+  {% endif %}
+{% endif %}
+
+{% if diff %}
+<details class="card diff" {% if checked or conflict or loaded %}open{% endif %}>
+  <summary>Changes compared with the live script</summary>
+  <pre>{% for line in diff.splitlines() %}<span class="{% if line.startswith('+++') or line.startswith('---') %}dh{% elif line.startswith('+') %}add{% elif line.startswith('-') %}del{% elif line.startswith('@@') %}hunk{% endif %}">{{ line }}</span>
+{% endfor %}</pre>
+</details>
+{% elif checked %}
+<p class="sub">No changes from the live script.</p>
+{% endif %}
+
+<form method="post" action="/admin/script" class="script-form">
+  <input type="hidden" name="base" value="{{ base }}">
+  <div class="msg-actions top-actions">
+    <button type="submit" name="action" value="check" class="secondary">Check</button>
+    <button type="submit" name="action" value="save">Save</button>
+    <a href="/admin/script">Discard changes</a>
+  </div>
+  <textarea name="text" spellcheck="false" aria-label="script.yaml" wrap="off">
+{{ text }}</textarea>
+  <div class="msg-actions">
+    <button type="submit" name="action" value="check" class="secondary">Check</button>
+    <button type="submit" name="action" value="save">Save</button>
+    <a href="/admin/script">Discard changes</a>
+  </div>
+</form>
+
+<section class="card">
+  <h2>Earlier versions</h2>
+  {% if history %}
+  <ul class="plain history">
+    {% for h in history %}<li><code>{{ h.name }}</code> · <a href="/admin/script?version={{ h.name }}">Load into editor</a> · <a href="/admin/script/history/{{ h.name }}">Download</a></li>{% endfor %}
+  </ul>
+  {% else %}<p class="sub">None yet. A copy is kept each time the script is saved here.</p>{% endif %}
+</section>
+{% endblock %}

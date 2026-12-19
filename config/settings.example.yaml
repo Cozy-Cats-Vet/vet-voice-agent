@@ -1,0 +1,95 @@
+# Runtime settings. Copy to config/settings.yaml and edit.
+# ${VAR} values are read from the environment (or a .env file next to this project).
+
+sip:
+  # The agent registers to the clinic PBX as an ordinary extension.
+  registrar: "192.168.1.10"        # PBX IP or hostname
+  domain: "192.168.1.10"           # SIP domain (usually the same as the registrar)
+  username: "6100"                 # extension number reserved for the AI agent
+  auth_username: ""                # leave blank if the same as username
+  password: "${SIP_PASSWORD}"
+  realm: "*"                        # the UCM's digest realm (shown in its SIP settings); "*" accepts any
+  local_port: 5062                 # UDP port this agent listens on
+  transfer_target: "sip:6000@192.168.1.10"   # front desk / ring group for hand-offs
+  max_concurrent_calls: 4
+  log_level: 3                     # pjsip log level, 0-6
+  min_external_digits: 10          # shorter caller IDs are PBX extensions (front desk, IVR), not the caller
+  allowed_sources: []              # addresses that may send calls; empty = the registrar only. Also firewall
+                                   # UDP local_port and the RTP range so only the PBX can reach them.
+
+llm:
+  # Claude Sonnet 5.5: strong instruction following and tool use at about half
+  # the price of Opus, with fast time-to-first-token at low effort.
+  model: "claude-sonnet-5-5"
+  effort: "low"                    # low keeps replies quick; raise to "medium" if triage quality needs it
+  max_tokens: 2048
+  server_side_fallback: true       # retry policy declines on the fallback model automatically
+  request_timeout_s: 20
+
+stt:
+  provider: "deepgram"
+  api_key: "${DEEPGRAM_API_KEY}"
+  model: "nova-3"
+  language: "en-US"
+  endpointing_ms: 300              # silence that ends a phrase
+  utterance_end_ms: 1000           # backstop end-of-turn when endpointing misses
+  keyterms: ["FeLV", "FIV", "Revolution", "gabapentin", "methimazole", "Cerenia", "Solensia", "Convenia", "spay", "neuter", "litter box", "Felimazole", "Mirataz", "Bravecto", "buprenorphine", "prednisolone", "FVRCP", "FeLV vaccine", "hyperthyroid", "urinary blockage", "lily", "Hill's c/d", "dental"]
+
+tts:
+  provider: "deepgram"
+  api_key: "${DEEPGRAM_API_KEY}"
+  voice: "aura-2-thalia-en"
+
+pims:
+  provider: "mock"                 # "mock" for offline testing, "nectarvet" for the real API
+  mock_data: "config/mock_pims.yaml"
+  nectarvet:
+    host: "https://qa.nectar.vet"          # sandbox; production: https://app.nectarvet.com
+    client_id: "${NECTARVET_CLIENT_ID}"
+    client_secret: "${NECTARVET_CLIENT_SECRET}"
+    clinic_code: "8z85zc"                  # X-Clinic-Name; 8z85zc is the sandbox clinic
+    employee_id: ""                        # NectarVet user id the AI's call notes are filed under
+    communication_type: "PHONE"            # note type key; list them with: python -m vetagent nectarvet-note-types
+    location: ""                           # metaLocation, only for multi-location practices
+
+script: "config/script.yaml"
+call_log_dir: "logs/calls"         # JSON transcript + summary per call
+keep_call_records_days: 0           # delete call records and recordings older than this (0 = keep forever).
+                                    # CLINIC: pick a period that fits your records policy.
+
+web:
+  # Call-records page: python -m vetagent web
+  # No sign-in or TLS here: the reverse proxy handles TLS and restricts access to clinic IPs.
+  # The page shows client names, pets and transcripts, so only the proxy should reach this port:
+  # keep host 127.0.0.1 when the proxy runs on this machine, or firewall the port to the proxy's address.
+  host: "127.0.0.1"
+  port: 8080
+  forwarded_allow_ips: "127.0.0.1"  # the proxy's address, so logs show the real client IP
+  page_size: 50
+  inbox_db: "logs/inbox.sqlite"     # read/unread state of messages
+  public_url: ""                    # e.g. "https://calls.yourclinic.example" (the proxy address); used in alert links
+  allowed_hosts: []                 # e.g. ["calls.yourclinic.example", "127.0.0.1"]; empty = any Host header
+  script_editor: true               # the Script page edits script.yaml (no sign-in: limit /admin at the proxy if needed)
+  script_history_dir: "config/script-history"   # a copy of the previous script is kept on every save
+  # Optional link to each call in the phone system (recording / PBX transcript). Leave blank until configured.
+  # Placeholders: {call_ref} {caller_number} {date} {time} {started_iso}
+  recording_link: ""
+
+alerts:
+  # Google Chat alerts, with a separate route for office hours and for after hours (by when the call
+  # started, using the clinic hours in script.yaml). Each route posts to its own space: in the space,
+  # Apps & integrations > Webhooks > Add webhook, and put the URL in .env. The URLs are secrets (anyone
+  # with one can post in that space). A blank URL turns that route off. Both may use the same space.
+  open_hours:
+    google_chat_webhook_url: "${GOOGLE_CHAT_WEBHOOK_OPEN_HOURS}"
+    urgencies: ["emergency", "same_day"]   # alert for messages and requests at these urgencies
+    kinds: ["message", "unfinished", "appointment", "booking"]
+    emergency_calls: true          # also alert after a call with emergency signs (even if transferred)
+    include_details: true          # caller, pet, callback number and message text; false = urgency, mailbox and link only
+  after_hours:
+    google_chat_webhook_url: "${GOOGLE_CHAT_WEBHOOK_AFTER_HOURS}"
+    urgencies: ["emergency", "same_day"]
+    kinds: ["message", "unfinished", "appointment", "booking"]
+    emergency_calls: true          # e.g. let the on-call person know the caller was referred to the ER
+    include_details: true
+  thread: "day"                    # day: one thread per day in each space | none: each alert on its own

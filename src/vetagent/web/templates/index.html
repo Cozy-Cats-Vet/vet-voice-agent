@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block body %}
+<form class="filters" method="get" action="/">
+  <input type="search" name="q" value="{{ filters.q }}" placeholder="Number, client, pet or words in the summary" aria-label="Search">
+  <select name="urgency" aria-label="Urgency">
+    <option value="">Any urgency</option>
+    {% for v, label in [("emergency","Emergency"),("same_day","Same day"),("routine","Routine")] %}
+    <option value="{{ v }}" {% if filters.urgency == v %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select name="outcome" aria-label="Outcome">
+    <option value="">Any outcome</option>
+    {% for v, label in [("transferred","Transferred"),("completed","Handled by agent"),("hung up","Caller hung up")] %}
+    <option value="{{ v }}" {% if filters.outcome == v %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <label>From <input type="date" name="from" value="{{ filters['from'] }}"></label>
+  <label>To <input type="date" name="to" value="{{ filters.to }}"></label>
+  <button type="submit">Filter</button>
+  {% if filters.q or filters.urgency or filters.outcome or filters['from'] or filters.to %}<a href="/" class="clear">Clear</a>{% endif %}
+</form>
+
+<p class="count">{{ total }} call{{ "" if total == 1 else "s" }}{% if pages > 1 %} · page {{ page }} of {{ pages }}{% endif %}</p>
+
+{% if not calls %}
+<p class="empty">No calls match.</p>
+{% else %}
+<table class="calls">
+  <thead><tr><th>When</th><th>Caller</th><th>Urgency</th><th>Summary and actions</th><th>Length</th></tr></thead>
+  <tbody>
+  {% for c in calls %}
+  <tr class="u-{{ c.urgency }}">
+    <td class="when"><a href="/calls/{{ c.name }}">{{ c.started.strftime("%a %b %-d") }}<br><span class="sub">{{ c.started.strftime("%-I:%M %p") }}</span></a></td>
+    <td class="caller"><span class="num">{{ c.caller_number | phone }}</span>{% if c.client_name %}<br><span class="sub">{{ c.client_name }}</span>{% endif %}
+      {% if c.pets_discussed %}<br><span class="sub">🐈 {{ c.pets_discussed | join(", ") }}</span>{% endif %}</td>
+    <td><span class="badge {{ c.urgency }}">{{ c.urgency.replace("_", " ") }}</span></td>
+    <td><a href="/calls/{{ c.name }}" class="summary">{{ c.summary or "(no summary)" }}</a>
+      <div class="chips">{% for label, tone in c.chips %}<span class="chip {{ tone }}">{{ label }}</span>{% endfor %}
+        {% set n_unread = c.inbox_items() | rejectattr("id", "in", read) | list | length %}
+        {% if n_unread %}<a class="chip unread" href="/calls/{{ c.name }}">{{ n_unread }} unread message{{ "" if n_unread == 1 else "s" }}</a>{% endif %}</div></td>
+    <td class="len">{{ c.duration }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if pages > 1 %}
+<nav class="pager">
+  {% if prev_url %}<a href="{{ prev_url }}">← Newer</a>{% endif %}
+  {% if next_url %}<a href="{{ next_url }}">Older →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

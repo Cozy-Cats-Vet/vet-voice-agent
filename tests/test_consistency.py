@@ -1,0 +1,111 @@
+"""The consistency runner, driven by a scripted fake Claude (the real check needs an API key)."""
+
+from __future__ import annotations
+
+import itertools
+
+from vetagent.consistency import FIELDS, Scenario, check, format_report, load_scenarios
+
+from .conftest import ROOT, FakeClaude, message, text_block, tool_block
+
+END = {"flow": "general", "urgency": "routine", "summary": "s", "answers": []}
+
+
+def message_flow():
+    return [
+        message(text_block("Sure, what's the message?")),
+        message(text_block("I've passed your message to our team, and someone will call you back."),
+                tool_block("take_message", {"topic": "records", "message": "send records", "urgency": "routine",
+                                            "callback_number": "", "callback_confirmed": False})),
+        message(text_block("Is four one zero, five five five, zero one four two the best number to reach you?")),
+        message(text_block("Done."), tool_block("take_message", {
+            "topic": "records", "message": "send records", "urgency": "routine", "callback_number": "",
+            "callback_confirmed": True}, id="tu_2")),
+        message(text_block("Anything else?")),
+        message(text_block("Goodbye!"), tool_block("end_call", END, id="tu_3")),
+    ]
+
+
+def transfer_flow():
+    return [
+        message(text_block("Let me connect you."), tool_block("transfer_to_staff", {"reason": "records", "urgency": "routine"})),
+    ]
+
+
+SCENARIO = Scenario(
+    id="records", at="2026-12-17T10:00", caller="4105550142",
+    turns=["Yes, it's Dana.", "I need Biscuit's records sent to a new groomer.", "Yes, that number is fine.", "No, that's all."],
+    expect={"flow": "general", "outcome": "ended", "requests": ["message:routine"]},
+)
+
+
+async def test_same_replies_every_run_is_consistent(settings, script):
+    summaries, raw = await check([SCENARIO], settings, runs=3, script_loader=lambda: script.model_copy(),
+                                 llm_factory=lambda: FakeClaude(message_flow()))
+    s = summaries[0]
+    assert s["consistent"] and s["as_expected"], format_report(summaries)
+    assert s["fields"]["tools"]["most_common"] == '["take_message!", "take_message", "end_call"]'
+    assert len(raw["records"]) == 3 and raw["records"][0]["transcript"][0][0] == "agent"
+    assert "1/1 scenarios gave the same decisions" in format_report(summaries)
+
+
+async def test_varying_replies_are_reported(settings, script):
+    flows = itertools.cycle([message_flow, transfer_flow])
+    summaries, _ = await check([SCENARIO], settings, runs=4, script_loader=lambda: script.model_copy(),
+                               llm_factory=lambda: FakeClaude(next(flows)()), parallel=1)
+    s = summaries[0]
+    assert not s["consistent"] and not s["as_expected"]
+    assert s["fields"]["outcome"]["agreement"] == 0.5
+    assert s["fields"]["outcome"]["values"] == {"ended": 2, "transferred": 2}
+    report = format_report(summaries)
+    assert "VARIES, NOT AS EXPECTED" in report and "*outcome" in report
+
+
+async def test_red_flag_and_pinned_clock(settings, script):
+    # Red flags are handled in code: no model call. The pinned clock decides transfer vs referral.
+    open_now = Scenario(id="open", at="2026-12-17T10:00", turns=["My cat chewed on a lily!"])
+    closed = Scenario(id="closed", at="2026-12-20T10:00", turns=["My cat chewed on a lily!"])
+    summaries, _ = await check([open_now, closed], settings, runs=2, script_loader=lambda: script.model_copy(),
+                               llm_factory=lambda: FakeClaude([]))
+    by_id = {s["id"]: s["fields"] for s in summaries}
+    assert by_id["open"]["outcome"]["most_common"] == "transferred"
+    assert by_id["closed"]["outcome"]["most_common"] == "still talking"  # referral given, caller still on the line
+    assert by_id["open"]["red_flags"]["most_common"] == '["toxin"]'
+
+
+async def test_keypad_turns(settings, script):
+    sc = Scenario(id="keys", at="2026-12-17T10:00", caller="6000", turns=["/keys 4435550199"])
+    summaries, raw = await check([sc], settings, runs=1, script_loader=lambda: script.model_copy(),
+                                 llm_factory=lambda: FakeClaude([]))
+    said = [t for who, t in raw["keys"][0]["transcript"] if who == "agent"]
+    assert said[-1] == "I have four four three, five five five, zero one nine nine. Is that right?"
+
+
+def test_starter_scenarios_are_valid():
+    scenarios = load_scenarios(ROOT / "config" / "scenarios.yaml")
+    ids = [s.id for s in scenarios]
+    assert len(ids) == len(set(ids)) >= 8
+    for s in scenarios:
+        assert set(s.expect) <= set(FIELDS), s.id
+
+
+async def test_voice_message_scenario_runs(settings, script):
+    def flow():
+        voice = tool_block("record_voice_message", {"about": "thyroid"}, id="tu_v")
+        msg = {"topic": "thyroid", "mailbox": "medical", "message": "dose question", "urgency": "routine"}
+        return [
+            message(voice),
+            message(text_block("Thanks. Anything to add?")),
+            message(tool_block("take_message", msg)),
+            message(text_block("Is four one zero, five five five, zero one four two the best number to reach you?")),
+            message(tool_block("take_message", {**msg, "callback_confirmed": True}, id="tu_2")),
+            message(text_block("Goodbye!"), tool_block("end_call", END, id="tu_3")),
+        ]
+
+    [scenario] = [s for s in load_scenarios(ROOT / "config" / "scenarios.yaml") if s.id == "voice_message"]
+    summaries, raw = await check([scenario], settings, runs=2, script_loader=lambda: script.model_copy(deep=True),
+                                 llm_factory=lambda: FakeClaude(flow()))
+    s = summaries[0]
+    assert s["as_expected"], s
+    assert s["fields"]["tools"]["most_common"] == (
+        '["record_voice_message", "take_message!", "take_message", "end_call"]')

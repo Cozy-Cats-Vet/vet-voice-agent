@@ -1,0 +1,44 @@
+# Fake practice-management data for testing without NectarVet access.
+clients:
+  - id: "C1001"
+    first_name: "Dana"
+    last_name: "Morales"
+    phones: ["4105550142"]
+    email: "dana@example.com"
+    patients:
+      - id: "P2001"
+        name: "Biscuit"
+        species: "cat"
+        breed: "Domestic Longhair"
+        sex: "male neutered"
+        birth_date: "2019-04-02"
+        weight_lbs: 12
+        alerts: ["Allergic to chicken"]
+        last_visit: "2026-09-14"
+        upcoming_appointments: []
+      - id: "P2002"
+        name: "Miso"
+        species: "cat"
+        breed: "Domestic Shorthair"
+        sex: "male neutered"
+        birth_date: "2016-11-20"
+        weight_lbs: 11
+        alerts: []
+        last_visit: "2026-03-02"
+        upcoming_appointments: ["2027-01-08 10:30 wellness exam"]
+  - id: "C1002"
+    first_name: "Priya"
+    last_name: "Shah"
+    phones: ["4435550199"]
+    email: "priya@example.com"
+    patients:
+      - id: "P2003"
+        name: "Pepper"
+        species: "cat"
+        breed: "Siamese mix"
+        sex: "female spayed"
+        birth_date: "2023-06-10"
+        weight_lbs: 9
+        alerts: []
+        last_visit: "2026-11-30"
+        upcoming_appointments: []

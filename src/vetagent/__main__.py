@@ -1,0 +1,180 @@
+"""Command line: `python -m vetagent {run,simulate,prompt} --settings config/settings.yaml`."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import os
+import signal
+import sys
+
+from .config import load_settings
+from .script import load_script
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="vetagent", description=__doc__)
+    parser.add_argument("--settings", default="config/settings.yaml")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("run", help="register to the PBX and answer calls")
+    sub.add_parser("sip-test", help="register and answer with a beep + echo, then transfer (no cloud services)")
+    sim = sub.add_parser("simulate", help="type as the caller in this terminal")
+    sim.add_argument("--caller", default="4105550142", help="caller ID to simulate ('' for unknown)")
+    sim.add_argument("--transfer-fails", action="store_true", help="simulate nobody picking up a transfer")
+    sub.add_parser("prompt", help="print the system prompt rendered from the script")
+    sub.add_parser("check-script", help="check script.yaml for mistakes without starting anything")
+    con = sub.add_parser("consistency", help="replay scripted calls through Claude several times and compare decisions")
+    con.add_argument("--scenarios", default="config/scenarios.yaml")
+    con.add_argument("--runs", type=int, default=5, help="runs per scenario")
+    con.add_argument("--only", action="append", default=[], help="scenario id to run (repeatable)")
+    con.add_argument("--parallel", type=int, default=3, help="runs in flight at once")
+    sub.add_parser("web", help="serve the call-records page (put it behind the reverse proxy)")
+    sub.add_parser("nectarvet-note-types", help="list the clinic's NectarVet communication note types")
+    sub.add_parser("nectarvet-appointment-types", help="list NectarVet appointment types (ids for booking.types)")
+    ta = sub.add_parser("test-alert", help="post a test message to a Google Chat alert space")
+    ta.add_argument("route", choices=["open_hours", "after_hours"])
+    look = sub.add_parser("lookup", help="look up a caller in the configured PIMS")
+    look.add_argument("phone")
+    args = parser.parse_args(argv)
+    os.umask(0o077)  # call records, recordings and the inbox database are readable by this user only
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    if args.cmd == "simulate" and not args.verbose:
+        logging.getLogger().setLevel(logging.WARNING)
+    for noisy in ("httpx", "httpcore", "websockets"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    settings = load_settings(args.settings)
+    script_path = settings.resolve(settings.script)
+    if args.cmd in ("run", "web"):
+        from .retention import prune
+
+        prune(settings.resolve(settings.call_log_dir), settings.keep_call_records_days)
+
+    if args.cmd == "check-script":
+        from . import script_edit
+
+        result = script_edit.check(script_path.read_text())
+        for e in result.errors:
+            print(f"ERROR: {e}")
+        for w in result.warnings:
+            print(f"warning: {w}")
+        print("OK" if result.ok else "The script has errors; the agent would refuse to start with it.")
+        return 0 if result.ok else 1
+
+    if args.cmd == "prompt":
+        print(load_script(script_path).render_system_prompt())
+        return 0
+
+    if args.cmd in ("nectarvet-note-types", "nectarvet-appointment-types", "lookup"):
+        return asyncio.run(_pims_command(settings, args))
+
+    if args.cmd == "consistency":
+        return asyncio.run(_consistency_command(settings, args))
+
+    if args.cmd == "test-alert":
+        from .alerts import GoogleChatAlerts
+
+        alerts = GoogleChatAlerts(settings.alerts, load_script(script_path), settings.web.public_url)
+        route = getattr(settings.alerts, args.route)
+        if not route.google_chat_webhook_url:
+            print(f"No webhook set for {args.route} (see alerts in settings and .env).", file=sys.stderr)
+            return 2
+        label = "office hours" if args.route == "open_hours" else "after hours"
+        sent, error = asyncio.run(alerts.send(route, f"\u2705 Test alert from the phone agent ({label} route)."))
+        print("Sent." if sent else f"Not sent: {error}")
+        return 0 if sent else 1
+
+    if args.cmd == "web":
+        from zoneinfo import ZoneInfo
+
+        from .web.app import serve
+
+        script = load_script(script_path)
+        serve(settings, ZoneInfo(script.clinic.timezone), script.messages)
+        return 0
+
+    if args.cmd == "simulate":
+        from .simulate import simulate
+
+        asyncio.run(simulate(settings, args.caller, transfer_ok=not args.transfer_fails))
+        return 0
+
+    from .pims import create_pims
+    from .sip.agent import SipAgent
+
+    if args.cmd == "sip-test":
+        agent = SipAgent(settings, pims=create_pims(settings), echo_test=True)
+        signal.signal(signal.SIGINT, lambda *_: agent.stop())
+        signal.signal(signal.SIGTERM, lambda *_: agent.stop())
+        agent.run()
+        return 0
+
+    for warning in load_script(script_path).placeholder_warnings():  # also fails fast on a broken script
+        logging.getLogger("vetagent").error("CHECK THE SCRIPT: %s", warning)
+    # The script is re-read for every call, so edits apply without a restart.
+    agent = SipAgent(settings, lambda: load_script(script_path), create_pims(settings))
+    signal.signal(signal.SIGINT, lambda *_: agent.stop())
+    signal.signal(signal.SIGTERM, lambda *_: agent.stop())
+    agent.run()
+    return 0
+
+
+async def _pims_command(settings, args) -> int:
+    from .pims import create_pims
+    from .tools import describe_clients
+
+    pims = create_pims(settings)
+    if args.cmd == "lookup":
+        print(describe_clients(await pims.find_clients_by_phone(args.phone)))
+    elif not hasattr(pims, "communication_note_types"):
+        print("pims.provider is not nectarvet")
+        return 1
+    elif args.cmd == "nectarvet-appointment-types":
+        for t in await pims.appointment_types():
+            flags = [f for f, on in (("online", t.get("directOnlineEnabled")), ("DEPOSIT", t.get("depositRequired"))) if on]
+            print(f"{t['id']:<26} {t['name']:<32} {t.get('defaultMinutes') or '?':>4} min  {t.get('category') or ''} {' '.join(flags)}")
+    else:
+        for t in await pims.communication_note_types():
+            print(f"{t['key']:<24} {t['name']:<30} client={t['isClientCommunication']} enabled={t['enabled']}")
+    if hasattr(pims, "aclose"):
+        await pims.aclose()
+    return 0
+
+
+async def _consistency_command(settings, args) -> int:
+    import json
+    from datetime import datetime
+
+    from .consistency import check, format_report, load_scenarios, usage_totals
+
+    scenarios = load_scenarios(settings.resolve(args.scenarios))
+    if args.only:
+        scenarios = [s for s in scenarios if s.id in args.only]
+    if not scenarios:
+        print("no scenarios to run")
+        return 2
+    if settings.pims.provider != "mock":
+        print("note: the consistency check always uses the mock PIMS; nothing is written to NectarVet")
+    print(f"running {len(scenarios)} scenarios x {args.runs} runs against {settings.llm.model} "
+          f"(effort {settings.llm.effort}); each run is billed like a short call")
+    summaries, raw = await check(scenarios, settings, args.runs, parallel=args.parallel)
+    print(format_report(summaries))
+    usage = usage_totals(raw)
+    print(f"tokens: {usage}")
+    out_dir = settings.resolve(settings.call_log_dir).parent / "consistency"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{datetime.now().strftime('%Y%m%dT%H%M%S')}.json"
+    out.write_text(json.dumps({"model": settings.llm.model, "effort": settings.llm.effort, "runs": args.runs,
+                               "summaries": summaries, "runs_detail": raw, "usage": usage}, indent=2, default=str))
+    print(f"full report with transcripts: {out}")
+    return 0 if all(s["consistent"] and s["as_expected"] for s in summaries) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
