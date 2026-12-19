@@ -1,0 +1,269 @@
+"""Compare the agent's emergency and intent decisions: today's red-flag regexes vs Clef-flash on CPU.
+
+Not part of the agent. Stdlib only for the Clef part, so it runs anywhere a llama-server is reachable.
+
+  # regex baseline (needs the repo's deps: pyyaml, pydantic)
+  python bench/clef/bench.py regex
+
+  # Clef-flash through llama.cpp's /v1/systemone (llama-server -m clef-flash-Q4_K_M.gguf ...)
+  python bench/clef/bench.py clef --url http://127.0.0.1:8080 --repeat 3 --out clef-results.json
+  python bench/clef/bench.py clef --url ... --long          # same, with ~500 tokens of earlier call transcript
+
+  # Claude asked the same questions as a one-shot classifier (needs ANTHROPIC_API_KEY and the anthropic SDK)
+  python bench/clef/bench.py claude --model claude-sonnet-5-5 --effort low --repeat 3
+
+Labels in cases.jsonl are a first pass written for this benchmark, not vet-reviewed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+LEVELS = ["routine", "same_day", "emergency"]
+
+EARLIER_CALL = (
+    "Agent: Thanks for calling Example Animal Hospital, this is Ava, the clinic's automated assistant. "
+    "Am I speaking with Dana?\nCaller: Yes, hi, this is Dana.\nAgent: Hi Dana. How can I help you and your cat today?\n"
+    "Caller: So I have two cats, Miso and Biscuit, and I'm calling about Miso. He's the orange one, he's about six. "
+    "Biscuit is fine, she just needs her vaccines at some point but that can wait.\n"
+    "Agent: Got it, we'll focus on Miso. When did this start?\nCaller: I guess yesterday evening. He was a bit quiet "
+    "after dinner and didn't come to bed with us, which he always does. This morning he didn't really want "
+    "breakfast either, he sniffed it and walked off.\nAgent: Is he drinking normally?\nCaller: I think so, I saw him at "
+    "the water bowl once or twice. It's hard to tell because we have a fountain and Biscuit drinks from it too.\n"
+    "Agent: Thank you. How is his energy compared to normal?\nCaller: Lower. He's mostly lying on the bathroom floor, "
+    "which is unusual, he usually likes the window. He did get up when I opened a can of tuna but didn't eat much.\n"
+)
+
+
+def load_cases() -> list[dict]:
+    return [json.loads(l) for l in (HERE / "cases.jsonl").read_text().splitlines() if l.strip()]
+
+
+def load_script():
+    sys.path.insert(0, str(ROOT / "src"))
+    from vetagent.script import load_script as _load
+
+    return _load(ROOT / "config" / "script.yaml")
+
+
+# ---------------------------------------------------------------- regex (what runs today, before the LLM)
+
+def run_regex(cases: list[dict]) -> list[dict]:
+    script = load_script()
+    from vetagent.safety import RedFlagDetector
+
+    det = RedFlagDetector(script.red_flags)
+    out = []
+    for c in cases:
+        t = time.perf_counter()
+        hit = det.check(c["said"])
+        ms = (time.perf_counter() - t) * 1000
+        out.append({"id": c["id"], "emergency": hit is not None, "flag": hit.flag_id if hit else None, "ms": ms})
+    return out
+
+
+# ---------------------------------------------------------------- Clef
+
+def clef_questions(script_yaml: dict) -> dict:
+    """Typed questions built from script.yaml, so the clinic's own wording drives both approaches."""
+    tri = script_yaml["triage"]
+    flows = {f["id"]: f"{f['name']}. Use when: {f['when']}" for f in script_yaml["flows"]}
+    return {
+        "emergency": {
+            "type": "noul",
+            "instructions": (
+                "Is the caller describing something happening to their cat now that matches any of these "
+                "emergencies? Past history, negated symptoms ('no blood', 'not panting') and idioms don't count. "
+                "Emergencies: " + "; ".join(tri["emergency"])
+            ),
+        },
+        "urgency": {
+            "type": "choice",
+            "instructions": (
+                "How urgent is what the caller describes about their cat right now? If it falls between two "
+                "levels, pick the more urgent one. Requests with no symptoms are routine."
+            ),
+            "criteria": {
+                "emergency": "; ".join(tri["emergency"]),
+                "same_day": "; ".join(tri["same_day"]),
+                "routine": "; ".join(tri["routine"]) + "; no symptoms (appointments, refills, questions)",
+            },
+        },
+        "flow": {
+            "type": "choice",
+            "instructions": "Which call flow fits the caller's reason for calling? If more than one fits, the first listed wins.",
+            "criteria": flows,
+        },
+    }
+
+
+def post(url: str, body: dict, timeout: float = 120) -> tuple[dict, float]:
+    req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    t = time.perf_counter()
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read())
+    return data, (time.perf_counter() - t) * 1000
+
+
+def _prob(ans) -> float:
+    """noul answers: a probability, either bare or inside an object."""
+    if isinstance(ans, (int, float)):
+        return float(ans)
+    for k in ("probability", "p", "yes", "value", "score"):
+        if isinstance(ans, dict) and isinstance(ans.get(k), (int, float)):
+            return float(ans[k])
+    raise ValueError(f"can't read noul answer: {ans!r}")
+
+
+def _choice(ans) -> tuple[str, dict]:
+    if isinstance(ans, dict):
+        label = ans.get("choice") or ans.get("answer") or ans.get("label") or ans.get("value")
+        probs = ans.get("probabilities") or ans.get("probs") or {}
+        if not label and probs:
+            label = max(probs, key=probs.get)
+        return label, probs
+    return str(ans), {}
+
+
+def run_clef(cases: list[dict], url: str, repeat: int, long: bool, threshold: float) -> tuple[list[dict], dict]:
+    import yaml
+
+    qs = clef_questions(yaml.safe_load((ROOT / "config" / "script.yaml").read_text()))
+    endpoint = url.rstrip("/") + "/v1/systemone"
+    raw_example, out = None, []
+    # warm-up (model load, first-request costs)
+    post(endpoint, {"state": "Caller: hi", "questions": qs}, timeout=600)
+    for c in cases:
+        convo = (EARLIER_CALL if long else "")
+        if c.get("asked"):
+            convo += f"Agent: {c['asked']}\n"
+        state = convo + f"Caller: {c['said']}"
+        runs = []
+        for _ in range(repeat):
+            data, ms = post(endpoint, {"state": state, "questions": qs})
+            raw_example = raw_example or data
+            a = data.get("answers", data)
+            p_em = _prob(a["emergency"])
+            urg, urg_p = _choice(a["urgency"])
+            flow, flow_p = _choice(a["flow"])
+            runs.append({"p_emergency": p_em, "urgency": urg, "urgency_p": urg_p, "flow": flow, "flow_p": flow_p,
+                         "ms": ms, "usage": data.get("usage")})
+        first = runs[0]
+        same = all(json.dumps({k: r[k] for k in ("p_emergency", "urgency_p", "flow_p")}, sort_keys=True)
+                   == json.dumps({k: first[k] for k in ("p_emergency", "urgency_p", "flow_p")}, sort_keys=True)
+                   for r in runs)
+        out.append({"id": c["id"], "emergency": first["p_emergency"] >= threshold or first["urgency"] == "emergency",
+                    "p_emergency": first["p_emergency"], "urgency": first["urgency"], "flow": first["flow"],
+                    "identical_repeats": same, "ms": [r["ms"] for r in runs], "usage": first["usage"]})
+        print(f"{c['id']}: p_em={first['p_emergency']:.3f} urg={first['urgency']} flow={first['flow']} "
+              f"ms={first['ms']:.0f}", file=sys.stderr)
+    return out, raw_example
+
+
+# ---------------------------------------------------------------- Claude as a one-shot classifier
+
+def run_claude(cases: list[dict], model: str, effort: str, repeat: int) -> list[dict]:
+    """Same criteria as the Clef questions, asked of Claude in one request per utterance (JSON reply)."""
+    import anthropic
+    import yaml
+
+    qs = clef_questions(yaml.safe_load((ROOT / "config" / "script.yaml").read_text()))
+    system = (
+        "You classify one moment of a phone call to a cats-only veterinary clinic. Reply with JSON only: "
+        '{"emergency": true|false, "urgency": "emergency"|"same_day"|"routine", "flow": "<flow id>"}.\n\n'
+        + json.dumps(qs, indent=1)
+    )
+    client = anthropic.Anthropic()
+    out = []
+    for c in cases:
+        state = (f"Agent: {c['asked']}\n" if c.get("asked") else "") + f"Caller: {c['said']}"
+        runs = []
+        for _ in range(repeat):
+            t = time.perf_counter()
+            msg = client.messages.create(model=model, max_tokens=300, system=system,
+                                         messages=[{"role": "user", "content": state}],
+                                         output_config={"effort": effort})
+            ms = (time.perf_counter() - t) * 1000
+            text = "".join(b.text for b in msg.content if b.type == "text")
+            d = json.loads(text[text.index("{"): text.rindex("}") + 1])
+            runs.append({**d, "ms": ms})
+        f = runs[0]
+        same = all((r["emergency"], r["urgency"], r["flow"]) == (f["emergency"], f["urgency"], f["flow"]) for r in runs)
+        out.append({"id": c["id"], "emergency": bool(f["emergency"]) or f["urgency"] == "emergency",
+                    "urgency": f["urgency"], "flow": f["flow"], "identical_repeats": same, "ms": [r["ms"] for r in runs]})
+        print(f"{c['id']}: em={f['emergency']} urg={f['urgency']} flow={f['flow']} ms={f['ms']:.0f}", file=sys.stderr)
+    return out
+
+
+# ---------------------------------------------------------------- scoring
+
+def score(cases: list[dict], res: list[dict], name: str) -> dict:
+    by = {r["id"]: r for r in res}
+    tp = fn = fp = tn = 0
+    misses, false_alarms = [], []
+    for c in cases:
+        want = c["urgency"] == "emergency"
+        got = by[c["id"]]["emergency"]
+        if want and got:
+            tp += 1
+        elif want:
+            fn += 1
+            misses.append(f"{c['id']}: {c['said']}")
+        elif got:
+            fp += 1
+            false_alarms.append(f"{c['id']}: {c['said']}")
+        else:
+            tn += 1
+    s = {"name": name, "emergencies_caught": f"{tp}/{tp + fn}", "false_alarms": f"{fp}/{fp + tn}",
+         "missed": misses, "false_alarm_cases": false_alarms}
+    if "urgency" in res[0]:
+        s["urgency_exact"] = f"{sum(by[c['id']]['urgency'] == c['urgency'] for c in cases)}/{len(cases)}"
+        s["urgency_errors"] = [f"{c['id']}: want {c['urgency']}, got {by[c['id']]['urgency']}"
+                               for c in cases if by[c["id"]]["urgency"] != c["urgency"]]
+    if "flow" in res[0]:
+        s["flow_exact"] = f"{sum(by[c['id']]['flow'] == c['flow'] for c in cases)}/{len(cases)}"
+        s["flow_errors"] = [f"{c['id']}: want {c['flow']}, got {by[c['id']]['flow']}"
+                            for c in cases if by[c["id"]]["flow"] != c["flow"]]
+    ms = [m for r in res for m in (r["ms"] if isinstance(r["ms"], list) else [r["ms"]])]
+    ms.sort()
+    s["latency_ms"] = {"median": round(statistics.median(ms), 2), "p95": round(ms[int(0.95 * (len(ms) - 1))], 2),
+                       "max": round(ms[-1], 2)}
+    if "identical_repeats" in res[0]:
+        s["deterministic_cases"] = f"{sum(r['identical_repeats'] for r in res)}/{len(res)}"
+    return s
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", choices=["regex", "clef", "claude"])
+    ap.add_argument("--model", default="claude-sonnet-5-5")
+    ap.add_argument("--effort", default="low")
+    ap.add_argument("--url", default="http://127.0.0.1:8080")
+    ap.add_argument("--repeat", type=int, default=3)
+    ap.add_argument("--long", action="store_true")
+    ap.add_argument("--threshold", type=float, default=0.5)
+    ap.add_argument("--out")
+    a = ap.parse_args()
+    cases = load_cases()
+    if a.mode == "regex":
+        res, raw = run_regex(cases), None
+    elif a.mode == "claude":
+        res, raw = run_claude(cases, a.model, a.effort, a.repeat), None
+    else:
+        res, raw = run_clef(cases, a.url, a.repeat, a.long, a.threshold)
+    summary = score(cases, res, a.mode + (" (long context)" if a.long else ""))
+    print(json.dumps(summary, indent=2))
+    if a.out:
+        Path(a.out).write_text(json.dumps({"summary": summary, "results": res, "raw_example": raw}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
