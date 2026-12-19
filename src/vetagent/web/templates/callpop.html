@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Call pop{% endblock %}
+{% block head %}<script src="{{ url_for('static', path='callpop.js') }}" defer></script>{% endblock %}
+{% block body %}
+<h1>Call pop</h1>
+<p class="sub">Keep this tab open (it can sit behind other tabs). Each incoming call shows here and as a desktop
+notification; click it to open the client's record.</p>
+
+<div class="card callpop-bar">
+  <span id="cp-conn" class="badge">Connecting...</span>
+  <span id="cp-ami" class="sub"></span>
+  <span class="spacer"></span>
+  <button type="button" id="cp-notify" hidden>Turn on desktop notifications</button>
+  <span id="cp-notify-state" class="sub"></span>
+  {% if test_button %}<button type="button" id="cp-test">Test pop</button>{% endif %}
+</div>
+
+<ol id="cp-calls" class="cp-calls"></ol>
+<p id="cp-empty" class="empty">No calls yet. They appear here as the phones ring.</p>
+{% endblock %}

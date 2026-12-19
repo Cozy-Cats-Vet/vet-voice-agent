@@ -51,6 +51,7 @@ src/vetagent/script.py      script model + system-prompt rendering
 src/vetagent/pims/          PIMS interface, mock, NectarVet GraphQL client
 src/vetagent/speech/        Deepgram streaming STT and Aura TTS
 src/vetagent/simulate.py    type-as-the-caller simulator
+src/vetagent/callpop/       call pop: AMI watcher and caller lookup for the portal's /callpop page
 ```
 
 ## Setup
@@ -182,6 +183,9 @@ Have the medical director review the triage lists and red flags before go-live.
 
 `python -m vetagent --settings config/settings.yaml web` serves a read-only page of the calls the agent has
 handled. It reads the JSON logs in `call_log_dir`. Install it with `pip install -e '.[web]'`.
+
+With `callpop.enabled`, the same process also runs the **Call pop** page: incoming calls from the PBX, with
+the client and pets, on the page and as desktop notifications. See [docs/callpop.md](docs/callpop.md).
 
 - **List.** Newest first: time, caller number, client and pet, urgency badge, the agent's summary, and chips
   for what happened (appointment request, message, time requested, transferred, transfer failed, emergency,

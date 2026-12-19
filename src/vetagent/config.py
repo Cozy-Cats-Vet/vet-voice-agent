@@ -92,6 +92,28 @@ class WebSettings(BaseModel):
     recording_link: str = ""
 
 
+class CallPopSettings(BaseModel):
+    """Call pop in the portal (/callpop): watch the PBX's AMI for incoming calls and pop them up for the front desk."""
+
+    enabled: bool = False
+    ami_host: str = ""
+    ami_port: int = 5038
+    ami_username: str = ""
+    ami_secret: str = ""  # secret, from .env; the AMI user needs read = call,cdr and no write
+    # Which calls pop up: a DialBegin to this extension, and/or inbound calls on these trunks (one pop per call,
+    # ring groups included). Set at least one. Trunk names are the part of the channel before "-",
+    # e.g. "trunk_3" in "PJSIP/trunk_3-00000045".
+    watch_extension: str = ""
+    watch_trunks: list[str] = Field(default_factory=list)
+    # Link to a client's record in the practice system; {client_id} is filled in. Blank = no link.
+    record_url: str = ""
+    lookup: bool = True  # look callers up in the PIMS and show names and pets
+    lookup_timeout_s: float = 5
+    keep_recent: int = 10  # calls kept in memory for a page that opens later
+    log_events: bool = False  # log every AMI event at debug level, to check field names against the UCM
+    test_button: bool = False  # a "Test pop" button on the page that fakes a call (no phone needed)
+
+
 class ChatAlertRoute(BaseModel):
     """Where alerts go during one part of the day, and which calls produce them."""
 
@@ -121,6 +143,7 @@ class Settings(BaseModel):
     pims: PimsSettings = Field(default_factory=PimsSettings)
     web: WebSettings = Field(default_factory=WebSettings)
     alerts: AlertSettings = Field(default_factory=AlertSettings)
+    callpop: CallPopSettings = Field(default_factory=CallPopSettings)
     script: str = "config/script.yaml"
     call_log_dir: str = "logs/calls"
     keep_call_records_days: int = 0  # 0 = keep forever; otherwise records and audio older than this are deleted

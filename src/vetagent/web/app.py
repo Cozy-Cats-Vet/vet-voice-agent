@@ -6,6 +6,7 @@ and allows clinic IP addresses only. Don't expose its port any other way.
 
 from __future__ import annotations
 
+import contextlib
 import math
 from datetime import date
 from pathlib import Path
@@ -28,15 +29,18 @@ from ..script import Messages
 from .store import AUDIO_TYPES, ITEM_RE, KIND_LABELS, CallStore, ReadState
 
 HERE = Path(__file__).parent
+_CSP = ("default-src 'self'; media-src 'self'; img-src 'self' data:; style-src 'self'; script-src {scripts}; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 SECURITY_HEADERS = [
     (b"cache-control", b"no-store"),  # client and pet details: don't keep copies in browser caches
     (b"x-frame-options", b"DENY"),
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"no-referrer"),
-    (b"content-security-policy",
-     b"default-src 'self'; media-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'none'; "
-     b"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
 ]
+CSP_NO_SCRIPTS = (b"content-security-policy", _CSP.format(scripts="'none'").encode())
+# Only the call-pop page runs script (its own file, for the live feed and notifications).
+CSP_OWN_SCRIPTS = (b"content-security-policy", _CSP.format(scripts="'self'").encode())
+SCRIPT_PAGES = {"/callpop"}
 
 
 class SecurityHeadersMiddleware:
@@ -50,9 +54,11 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        csp = CSP_OWN_SCRIPTS if scope.get("path") in SCRIPT_PAGES else CSP_NO_SCRIPTS
+
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
-                message["headers"] = list(message.get("headers", [])) + SECURITY_HEADERS
+                message["headers"] = list(message.get("headers", [])) + SECURITY_HEADERS + [csp]
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
@@ -80,7 +86,7 @@ def _safe_next(value: str, default: str) -> str:
     return value if value.startswith("/") and not value.startswith("//") and "\\" not in value else default
 
 
-def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = None) -> Starlette:
+def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = None, pims=None) -> Starlette:
     web = settings.web
     messages = messages or Messages()
     store = CallStore(settings.resolve(settings.call_log_dir), tz, messages.default_id())
@@ -93,7 +99,8 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
     def render(request: Request, name: str, read: dict, status_code: int = 200, **context) -> Response:
         unread, urgent = store.unread_counts(read)
         return templates.TemplateResponse(request, name, {"unread": unread, "urgent_unread": urgent, "read": read,
-                                                          "script_editor": web.script_editor, **context},
+                                                          "script_editor": web.script_editor,
+                                                          "callpop": settings.callpop.enabled, **context},
                                           status_code=status_code)
 
     async def index(request: Request) -> Response:
@@ -281,10 +288,34 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
             Route("/admin/script", admin_script_post, methods=["POST"]),
             Route("/admin/script/history/{name}", admin_history),
         ]
+    callpop = None
+    if settings.callpop.enabled:
+        from .callpop import CallPop, routes as callpop_routes
+
+        if pims is None and settings.callpop.lookup:
+            from ..pims import create_pims
+
+            pims = create_pims(settings)
+        callpop = CallPop(settings, pims)
+        routes += callpop_routes(callpop, lambda request, name, **ctx: render(request, name, read_state.all(), **ctx),
+                                 _same_origin)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        if callpop:
+            await callpop.start()
+        try:
+            yield
+        finally:
+            if callpop:
+                await callpop.stop()
+
     middleware = [Middleware(SecurityHeadersMiddleware)]
     if settings.web.allowed_hosts:  # refuse requests for other host names (DNS rebinding, stray proxies)
         middleware.insert(0, Middleware(TrustedHostMiddleware, allowed_hosts=settings.web.allowed_hosts))
-    return Starlette(routes=routes, middleware=middleware)
+    app = Starlette(routes=routes, middleware=middleware, lifespan=lifespan)
+    app.state.callpop = callpop
+    return app
 
 
 def _phone_filter(n: str) -> str:

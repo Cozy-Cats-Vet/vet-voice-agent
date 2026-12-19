@@ -75,6 +75,22 @@ web:
   # Placeholders: {call_ref} {caller_number} {date} {time} {started_iso}
   recording_link: ""
 
+callpop:
+  # Call pop on the portal's /callpop page: watches the UCM's AMI for incoming calls and shows each one,
+  # with the client and pets from NectarVet, on the page and as a desktop notification. Runs inside
+  # `python -m vetagent web`. See docs/callpop.md.
+  enabled: false
+  ami_host: ""                       # the UCM's LAN address
+  ami_port: 5038
+  ami_username: "callpop_portal"     # its own AMI user: read = call,cdr, no write
+  ami_secret: "${AMI_SECRET}"
+  watch_extension: ""                # pop calls ringing this extension, and/or
+  watch_trunks: []                   # inbound calls on these trunks, e.g. ["trunk_5"] (one pop per call, ring groups too)
+  record_url: ""                     # client record link, {client_id} filled in
+  lookup: true                       # look callers up in the PIMS (pims.provider)
+  log_events: false                  # with -v, log every AMI event to check field names against the UCM
+  test_button: false                 # a "Test pop" button that fakes a call
+
 alerts:
   # Google Chat alerts, with a separate route for office hours and for after hours (by when the call
   # started, using the clinic hours in script.yaml). Each route posts to its own space: in the space,
