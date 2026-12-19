@@ -59,7 +59,7 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
 ### Bringing over the old transcripts
 
 Do this before the first start with `calllog.enabled: true` (step 5 above; the import itself works with it off).
-Stop the old call-log container, then copy its database and transcript files out of its `transcriber-data`
+Stop the old call-log container (`docker compose stop transcriber` in its folder), then copy its database and transcript files out of its `transcriber-data`
 volume and import them once (finished transcripts only; they keep their Whisper text and get no summary unless
 you add `--summarize`):
 

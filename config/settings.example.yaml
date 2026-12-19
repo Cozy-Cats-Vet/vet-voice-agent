@@ -90,6 +90,8 @@ callpop:
   lookup: true                       # look callers up in the PIMS (pims.provider)
   log_events: false                  # with -v, log every AMI event to check field names against the UCM
   test_button: false                 # a "Test pop" button that fakes a call
+  # lookup_timeout_s: 5              # give up on a PIMS lookup after this long (the pop itself never waits)
+  # keep_recent: 10                  # calls kept in memory for a page opened later (a restart clears them)
 
 calllog:
   # Staff calls (the old call-log project): every recording the UCM writes to the NAS is transcribed by
@@ -110,6 +112,25 @@ calllog:
   summary_effort: "low"
   # Joining the legs of a transferred call uses the AMI login in callpop (ami_host, ami_username, ami_secret),
   # even if the call-pop page itself is off.
+  # group_window_s: 180              # a recording joins an AMI call leg that started within this many seconds
+  #
+  # Rarely changed (defaults shown):
+  # deepgram_model: "nova-3"
+  # min_seconds: 2                   # shorter recordings (hang-ups) are skipped
+  # max_attempts: 3                  # Deepgram/Claude failures are retried this many times in all,
+  # retry_after_s: 300               #   this long apart, then wait for "Try again" on /staff/pending
+  # settle_s: 120                    # wait this long after a call's last leg before summarizing it
+  # request_timeout_s: 300           # one Deepgram request
+  # File names and finding finished recordings, matching the UCM's auto-<unix time>-<party A>-<party B>.wav:
+  # filename_regex: '^auto-(?P<timestamp>\d+)-(?P<party_a>[^-]+)-(?P<party_b>[^-]+)\.\w+$'
+  # timestamp_format: "unix_epoch"   # or a strptime pattern, read in the clinic's time zone
+  # recording_glob: "**/*.wav"       # inside each month folder
+  # scan_interval_s: 15              # how often this month's folder is scanned
+  # stable_scans: 4                  # a file is finished once its size is unchanged this many scans in a row
+  # min_age_s: 30                    #   and it is at least this old
+  # stuck_after_s: 86400             # a file still growing after this long is marked failed
+  # month_grace_hours: 24            # keep scanning last month's folder this long into a new month
+  # backfill_scan_interval_s: 1800   # how often the earlier months are scanned
 
 alerts:
   # Google Chat alerts, with a separate route for office hours and for after hours (by when the call
@@ -129,3 +150,5 @@ alerts:
     emergency_calls: true          # e.g. let the on-call person know the caller was referred to the ER
     include_details: true
   thread: "day"                    # day: one thread per day in each space | none: each alert on its own
+  # timeout_s: 10                    # one post to Google Chat
+  # retry_delay_s: 2                 # a failed post is tried 3 times, waiting this long, then twice as long
