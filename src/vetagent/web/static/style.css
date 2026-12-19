@@ -26,6 +26,7 @@ table.calls { width:100%; border-collapse:collapse; background:var(--card); bord
 .chip.good { background:var(--green-bg); color:var(--green); } .chip.muted { color:var(--sub); }
 .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:1rem 1.2rem; margin:1rem 0; }
 .danger-text { color:var(--red); font-weight:600; }
+.warn-text { color:var(--amber); }
 .timeline { list-style:none; margin:0; padding:0; }
 .timeline > li { position:relative; padding:.4rem 0 .4rem 4.2rem; border-left:3px solid var(--line); margin-left:.4rem; }
 .timeline > li .at { position:absolute; left:.6rem; color:var(--sub); font-variant-numeric:tabular-nums; font-size:.85em; }

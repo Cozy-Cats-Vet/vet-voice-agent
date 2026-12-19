@@ -48,6 +48,14 @@ class CallRecord:
     # ---- basics ---------------------------------------------------------------
 
     @property
+    def url(self) -> str:
+        return f"/calls/{self.name}"
+
+    @property
+    def source(self) -> str:
+        return "agent"
+
+    @property
     def started(self) -> datetime:
         return _dt(self.data.get("started_at"), self.tz)
 

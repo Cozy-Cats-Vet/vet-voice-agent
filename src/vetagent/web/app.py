@@ -6,6 +6,7 @@ and allows clinic IP addresses only. Don't expose its port any other way.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import math
 from datetime import date
@@ -86,7 +87,9 @@ def _safe_next(value: str, default: str) -> str:
     return value if value.startswith("/") and not value.startswith("//") and "\\" not in value else default
 
 
-def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = None, pims=None) -> Starlette:
+def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = None, pims=None,
+               calllog=None) -> Starlette:
+    """`calllog`: a CallLogService to use instead of the one settings.calllog would create (tests)."""
     web = settings.web
     messages = messages or Messages()
     store = CallStore(settings.resolve(settings.call_log_dir), tz, messages.default_id())
@@ -100,7 +103,8 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         unread, urgent = store.unread_counts(read)
         return templates.TemplateResponse(request, name, {"unread": unread, "urgent_unread": urgent, "read": read,
                                                           "script_editor": web.script_editor,
-                                                          "callpop": settings.callpop.enabled, **context},
+                                                          "callpop": settings.callpop.enabled,
+                                                          "staff_calls": calllog is not None, **context},
                                           status_code=status_code)
 
     async def index(request: Request) -> Response:
@@ -108,12 +112,21 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         filters = {
             "q": p.get("q", "").strip()[:100],
             "urgency": p.get("urgency", "") if p.get("urgency") in ("emergency", "same_day", "routine") else "",
-            "outcome": p.get("outcome", "") if p.get("outcome") in ("transferred", "completed", "hung up") else "",
+            "outcome": p.get("outcome", "") if p.get("outcome") in ("transferred", "completed", "hung up", "staff",
+                                                                    "agent") else "",
             "from": p.get("from", ""),
             "to": p.get("to", ""),
         }
-        calls = store.search(filters["q"], filters["urgency"], filters["outcome"],
-                             _parse_day(filters["from"]), _parse_day(filters["to"]))
+        day_from, day_to = _parse_day(filters["from"]), _parse_day(filters["to"])
+        agent_outcome = "" if filters["outcome"] == "agent" else filters["outcome"]
+        calls = [] if filters["outcome"] == "staff" else store.search(filters["q"], filters["urgency"], agent_outcome,
+                                                                      day_from, day_to)
+        if calllog is not None and filters["outcome"] in ("", "staff"):
+            from .staffcalls import staff_calls
+
+            calls = sorted(calls + staff_calls(calllog, tz, store.all(), q=filters["q"], urgency=filters["urgency"],
+                                               day_from=day_from, day_to=day_to),
+                           key=lambda c: c.started, reverse=True)
         pages = max(1, math.ceil(len(calls) / web.page_size))
         try:
             page = min(max(1, int(p.get("page", "1"))), pages)
@@ -300,13 +313,46 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         routes += callpop_routes(callpop, lambda request, name, **ctx: render(request, name, read_state.all(), **ctx),
                                  _same_origin)
 
+    own_calllog = False
+    if calllog is None and settings.calllog.enabled:
+        from ..calllog.service import CallLogService
+        from ..script import load_script
+
+        script_file = settings.resolve(settings.script)
+        calllog = CallLogService(settings, tz, lambda: load_script(script_file))
+        own_calllog = True
+    staff_ami = None
+    if calllog is not None:
+        from .staffcalls import routes as staff_routes
+
+        routes[:0] = staff_routes(calllog, tz, lambda request, name, **ctx: render(request, name, read_state.all(), **ctx),
+                                  _same_origin, store)
+        if callpop is not None and callpop.ami is not None:
+            callpop.listeners.append(calllog.on_ami_event)  # one AMI login for call pop and call grouping
+        elif settings.callpop.ami_host and own_calllog:
+            from ..callpop.ami import AmiClient
+
+            cp = settings.callpop
+            staff_ami = AmiClient(cp.ami_host, cp.ami_port, cp.ami_username, cp.ami_secret, calllog.on_ami_event)
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
+        ami_task = None
         if callpop:
             await callpop.start()
+        if own_calllog:
+            await calllog.start()
+        if staff_ami is not None:
+            ami_task = asyncio.create_task(staff_ami.run_forever())
         try:
             yield
         finally:
+            if ami_task:
+                ami_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await ami_task
+            if own_calllog:
+                await calllog.stop()
             if callpop:
                 await callpop.stop()
 
@@ -315,6 +361,7 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         middleware.insert(0, Middleware(TrustedHostMiddleware, allowed_hosts=settings.web.allowed_hosts))
     app = Starlette(routes=routes, middleware=middleware, lifespan=lifespan)
     app.state.callpop = callpop
+    app.state.calllog = calllog
     return app
 
 

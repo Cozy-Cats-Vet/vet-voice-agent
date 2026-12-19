@@ -35,6 +35,17 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("nectarvet-appointment-types", help="list NectarVet appointment types (ids for booking.types)")
     ta = sub.add_parser("test-alert", help="post a test message to a Google Chat alert space")
     ta.add_argument("route", choices=["open_hours", "after_hours"])
+    cl = sub.add_parser("calllog", help="staff calls: queue status, requeue, import the old call-log database")
+    cl_sub = cl.add_subparsers(dest="calllog_cmd", required=True)
+    cl_sub.add_parser("status", help="how many recordings are waiting, failed or done")
+    rq = cl_sub.add_parser("requeue", help="try a failed recording again")
+    rq.add_argument("job_id", type=int)
+    imp = cl_sub.add_parser("import", help="copy finished transcripts from the old call-log database")
+    imp.add_argument("old_db", help="the old transcripts.db")
+    imp.add_argument("--old-transcripts", default="/data/transcripts", help="where the old container kept .txt files")
+    imp.add_argument("--transcripts", default=None, help="where those .txt files are now (default: same path)")
+    imp.add_argument("--old-recordings", default="/mnt/nas/recordings", help="the old container's NAS path")
+    imp.add_argument("--summarize", action="store_true", help="also have Claude summarize every imported call")
     look = sub.add_parser("lookup", help="look up a caller in the configured PIMS")
     look.add_argument("phone")
     args = parser.parse_args(argv)
@@ -76,6 +87,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "consistency":
         return asyncio.run(_consistency_command(settings, args))
+
+    if args.cmd == "calllog":
+        return _calllog_command(settings, args)
 
     if args.cmd == "test-alert":
         from .alerts import GoogleChatAlerts
@@ -122,6 +136,32 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, lambda *_: agent.stop())
     signal.signal(signal.SIGTERM, lambda *_: agent.stop())
     agent.run()
+    return 0
+
+
+def _calllog_command(settings, args) -> int:
+    from .calllog.importer import import_old
+    from .calllog.store import CallLogStore
+
+    store = CallLogStore(settings.resolve(settings.calllog.db))
+    try:
+        if args.calllog_cmd == "status":
+            counts, jobs = store.pending(limit=20)
+            print("waiting:", counts["counts"], f"- {counts['queued_seconds'] / 60:.0f} min of audio queued,",
+                  counts["summaries"], "call(s) waiting for a summary")
+            for j in jobs:
+                print(f"  {j['id']:>6} {j['state']:<12} {j['source_filename']}  {j['last_error'] or ''}")
+        elif args.calllog_cmd == "requeue":
+            ok = store.requeue(args.job_id)
+            print("Queued again." if ok else "Not requeued (no such recording, or it isn't failed or stuck).")
+            return 0 if ok else 1
+        else:
+            counts = import_old(store, args.old_db, old_recordings=args.old_recordings,
+                                recordings=settings.calllog.recordings_dir, old_transcripts=args.old_transcripts,
+                                transcripts=args.transcripts, summarize=args.summarize)
+            print(counts)
+    finally:
+        store.close()
     return 0
 
 

@@ -38,3 +38,6 @@ env/
 extension.pem
 *.crx
 certs/
+
+# Staff-call database (calllog)
+data/

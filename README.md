@@ -52,6 +52,7 @@ src/vetagent/pims/          PIMS interface, mock, NectarVet GraphQL client
 src/vetagent/speech/        Deepgram streaming STT and Aura TTS
 src/vetagent/simulate.py    type-as-the-caller simulator
 src/vetagent/callpop/       call pop: AMI watcher and caller lookup for the portal's /callpop page
+src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -> Claude summary (docs/calllog.md)
 ```
 
 ## Setup
@@ -156,6 +157,7 @@ python -m vetagent nectarvet-appointment-types  # appointment type ids for booki
 python -m vetagent consistency --runs 5    # replay config/scenarios.yaml through Claude 5x each; compare decisions
 python -m vetagent test-alert after_hours   # post a test alert to the after-hours Chat space
 python -m vetagent web                     # call records page (serve it behind the reverse proxy)
+python -m vetagent calllog status          # staff calls: what is queued, failed or waiting for a summary
 python -m vetagent sip-test                # register; answer with beep + echo; then transfer (no cloud keys needed)
 python -m vetagent run                     # the real agent
 ```
@@ -424,6 +426,9 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
 - **Logs:** what callers say and key in is logged only with `-v` (debug). Normal logs carry call events and numbers;
   the full transcript lives in the call record. Google Chat webhook URLs are never logged.
 - **Web page:** besides the reverse proxy, you can set `web.allowed_hosts` so the page answers only to its own name.
+- **Staff calls** (`calllog`, off by default): recordings of calls staff answered go to Deepgram with model-training
+  opt-out and card-number masking, and their transcripts (never audio) go to Claude for a summary. The portal then
+  shows whole staff conversations, so keep it limited to clinic computers. See [docs/calllog.md](docs/calllog.md).
 
 ## Booking (requests wait for staff approval)
 
