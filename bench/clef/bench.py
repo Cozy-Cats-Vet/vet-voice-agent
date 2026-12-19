@@ -22,6 +22,7 @@ import json
 import statistics
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -108,8 +109,11 @@ def clef_questions(script_yaml: dict) -> dict:
 def post(url: str, body: dict, timeout: float = 120) -> tuple[dict, float]:
     req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
     t = time.perf_counter()
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = json.loads(r.read())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read())
+    except urllib.error.HTTPError as e:  # show the server's complaint (e.g. a request shape it doesn't accept)
+        raise RuntimeError(f"{url} -> HTTP {e.code}: {e.read()[:2000].decode(errors='replace')}") from None
     return data, (time.perf_counter() - t) * 1000
 
 

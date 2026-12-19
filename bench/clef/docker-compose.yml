@@ -1,0 +1,92 @@
+# Clef-flash on CPU, for testing on the clinic server. Not part of the agent; nothing here touches it.
+#
+#   cd bench/clef
+#   docker compose up -d clef                         # first start downloads the model (~6 GB), then serves it
+#   docker compose run --rm viability                 # accuracy, latency, determinism, parallel calls -> ./results
+#   docker compose down                               # stop; the model stays in the clef-models volume
+#
+# Settings (env or a .env file next to this one): CLEF_QUANT, CLEF_THREADS, CLEF_CPUS, CLEF_PARALLEL, CLEF_PORT.
+
+name: clef-test
+
+x-quant: &quant ${CLEF_QUANT:-Q4_K_M}
+
+services:
+  # One-shot: puts the GGUF in the clef-models volume if it isn't there yet, then exits.
+  clef-model:
+    image: curlimages/curl:8.17.0
+    user: "0:0"
+    environment:
+      QUANT: *quant
+      REPO: bartowski/Cloudflare_clef-flash-GGUF
+    volumes:
+      - clef-models:/models
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        f="/models/Cloudflare_clef-flash-$${QUANT}.gguf"
+        if [ -s "$$f" ]; then echo "model present: $$f"; exit 0; fi
+        echo "downloading $$f from huggingface.co/$${REPO} ..."
+        curl -fL --retry 5 --retry-delay 10 -C - -o "$$f.part" \
+          "https://huggingface.co/$${REPO}/resolve/main/Cloudflare_clef-flash-$${QUANT}.gguf"
+        mv "$$f.part" "$$f"
+        ls -l "$$f"
+
+  # llama.cpp CPU server. Clef needs llama.cpp b11430 or newer for its /v1/systemone endpoint.
+  clef:
+    image: ghcr.io/ggml-org/llama.cpp:server-b13499
+    depends_on:
+      clef-model:
+        condition: service_completed_successfully
+    volumes:
+      - clef-models:/models:ro
+    environment:
+      QUANT: *quant
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        exec /app/llama-server
+        -m /models/Cloudflare_clef-flash-$${QUANT}.gguf
+        --host 0.0.0.0 --port 8080
+        -t ${CLEF_THREADS:-8} -tb ${CLEF_THREADS:-8}
+        --parallel ${CLEF_PARALLEL:-2} -c ${CLEF_CTX:-16384}
+        -ngl 0 --metrics
+    # Only reachable from this host. The agent's web portal already uses 8080.
+    ports:
+      - "127.0.0.1:${CLEF_PORT:-8090}:8080"
+    # Keep the clinic server's other work safe: a hard cap on cores and memory.
+    cpus: ${CLEF_CPUS:-8}
+    mem_limit: 12g
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+
+  # Runs once and writes a report to ./results. Uses the agent's own script.yaml and red-flag code.
+  viability:
+    build:
+      context: ../..
+      dockerfile: bench/clef/Dockerfile
+    profiles: ["test"]
+    depends_on:
+      clef:
+        condition: service_healthy
+    environment:
+      CLEF_URL: http://clef:8080
+      CLEF_THREADS: ${CLEF_THREADS:-8}
+      CLEF_PARALLEL: ${CLEF_PARALLEL:-2}
+      CLEF_QUANT: *quant
+      # Pass/fail lines for the report. A decision has to land between the caller finishing and the agent replying.
+      MAX_P95_MS: ${MAX_P95_MS:-500}
+      MIN_EMERGENCY_RECALL: ${MIN_EMERGENCY_RECALL:-0.9}
+      MAX_FALSE_ALARM_RATE: ${MAX_FALSE_ALARM_RATE:-0.1}
+      CONCURRENT_CALLS: ${CONCURRENT_CALLS:-3}
+    volumes:
+      - ./results:/results
+
+volumes:
+  clef-models:
