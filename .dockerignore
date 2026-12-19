@@ -1,0 +1,20 @@
+# Keep local settings, secrets and runtime data out of the image.
+# docker-compose.yml mounts ./config over /app/config at runtime, so settings.yaml is read from there.
+config/settings.yaml
+config/script-history/
+.env
+.env.*
+!.env.example
+logs/
+*.db
+*.sqlite
+*.sqlite3
+
+# Not needed to build
+.git/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
