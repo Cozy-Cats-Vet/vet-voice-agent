@@ -216,7 +216,7 @@ transcription queue with a **Try again** button. The outcome filter adds "Staff 
 [docs/calllog.md](docs/calllog.md).
 
 With `callpop.enabled`, the same process also runs the **Call pop** page: incoming calls from the PBX, with
-the client and pets, on the page and as desktop notifications. See [docs/callpop.md](docs/callpop.md).
+the client and pets, on the page and as desktop notifications. See [Call pop setup](#call-pop-setup).
 
 - **List.** Newest first: time, caller number, client and pet, urgency badge, the agent's summary, and chips
   for what happened (appointment request, message, time requested, transferred, transfer failed, emergency,
@@ -309,7 +309,7 @@ Run it once, **before** starting the portal with `calllog.enabled: true`; otherw
 to Deepgram first, and the import then skips them as already there.
 
 ```bash
-(cd ~/phones/call-log && docker compose stop transcriber)   # stop call-log first (its service is "transcriber")
+(cd /path/to/call-log && docker compose stop transcriber)   # stop call-log first (its service is "transcriber")
 # copy call-log's database and transcript files out of its Docker volume
 docker run --rm -v call-log_transcriber-data:/old -v "$PWD/data/old-calllog:/out" alpine cp -r /old/. /out/
 # import them into the portal's staff-call database
