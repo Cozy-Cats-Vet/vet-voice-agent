@@ -326,6 +326,13 @@ def describe_actions(data: dict) -> list[Action]:
         kind = a.get("kind")
         if kind == "tool":
             out.append(_tool_action(a, at, bookings))
+        elif kind == "red_flag" and a.get("flag") == "clef":
+            when = "after the assistant had started replying" if a.get("after_reply") else "before the assistant replied"
+            out.append(Action(at, "Emergency check (Clef) flagged the caller's words",
+                              [f"Probability of emergency {a.get('p_emergency')}, urgency {a.get('urgency') or 'n/a'}",
+                               f"{when}, in {a.get('ms')} ms"], "danger"))
+        elif kind == "clef_check":
+            out.append(Action(at, "Emergency check (Clef) unavailable", [str(a.get("error", ""))], "warn"))
         elif kind == "red_flag":
             out.append(Action(at, f"Emergency phrase detected: {a.get('flag', '')}",
                               [f"Caller said: \u201c{a.get('matched', '')}\u201d"], "danger"))

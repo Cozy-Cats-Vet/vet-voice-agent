@@ -445,7 +445,8 @@ Everything in `config/script.yaml` is plain text meant for clinic staff to edit:
 
 - `flows`: each flow has `when` (when it applies), ordered `questions` (`ask` plus optional `guidance`), and `completion` (what to do at the end). Add a flow by copying one.
 - `triage`: examples for each urgency level. The model uses these to classify the call.
-- `red_flags`: regular expressions checked in code before the model runs. A match triggers `emergency_response` immediately: transfer during open hours, or the ER referral after hours (configurable).
+- `red_flags`: regular expressions checked in code before the model runs. A match triggers `emergency_response` immediately: transfer during open hours, or the ER referral after hours (configurable). Phrases about the past in the same clause ("had a seizure two years ago") don't count. `tests/test_red_flags.py` and the 58 lines in `bench/clef/cases.jsonl` must keep passing when you edit them.
+- Optional second emergency check: with `clef.enabled` in settings.yaml, every caller line is also scored by Cloudflare's Clef-flash decision model against the `triage.emergency` list, while Claude prepares its reply (about 200 ms). If it flags an emergency before the reply starts, the reply is dropped and `emergency_response` runs; if it flags one later, the emergency line follows the reply. If Cloudflare is slow or down, the call goes on with the phrases and Claude. Measured from the clinic: 23 of 25 test emergencies caught and no false alarms at the 0.7 threshold, against 9 of 25 for the original phrase list. See `bench/clef/README.md` to test it.
 - `rules` and `style`: hard rules and how the agent should sound.
 - `decision_rules`: numbered steps the model follows to choose a flow, the question order, urgency (from the triage lists
   only; the more urgent level when in doubt; never lowered), and what to do when it doesn't know (say so, offer a

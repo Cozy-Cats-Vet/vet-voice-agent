@@ -39,6 +39,21 @@ class LlmSettings(BaseModel):
     request_timeout_s: float = 20
 
 
+class ClefSettings(BaseModel):
+    """Second emergency check on every caller line, with Clef-flash on Cloudflare Workers AI (clef.py)."""
+
+    enabled: bool = False
+    account_id: str = ""  # the 32-character Cloudflare Account ID
+    api_token: str = ""  # token with Account > Workers AI > Read and Edit
+    model: Literal["clef-flash", "clef"] = "clef-flash"
+    api_base: str = "https://api.cloudflare.com/client/v4"
+    threshold: float = 0.7  # p(emergency) at or above this counts as an emergency
+    use_urgency_choice: bool = True  # also count it when Clef's urgency choice is "emergency"
+    hold_reply_ms: int = 600  # hold Claude's first spoken sentence this long for the check
+    timeout_s: float = 3.0  # give up on a check after this; the phrase list and Claude still apply
+    context_lines: int = 6  # transcript lines sent (the current caller line and the ones before it)
+
+
 class SttSettings(BaseModel):
     provider: Literal["deepgram"] = "deepgram"
     api_key: str = ""
@@ -183,6 +198,7 @@ class AlertSettings(BaseModel):
 class Settings(BaseModel):
     sip: SipSettings | None = None
     llm: LlmSettings = Field(default_factory=LlmSettings)
+    clef: ClefSettings = Field(default_factory=ClefSettings)
     stt: SttSettings = Field(default_factory=SttSettings)
     tts: TtsSettings = Field(default_factory=TtsSettings)
     pims: PimsSettings = Field(default_factory=PimsSettings)

@@ -24,6 +24,24 @@ _NEGATION = re.compile(
 _STILL_GOING = re.compile(r"\b(stop\w*|quit|let up|eased)\b", re.I)
 
 
+# Past history in the same clause ("he had a seizure two years ago", "last time she got hit by a car") isn't an
+# emergency now. Only the clause holding the phrase counts, so "hit by a car last year and now he can't stand"
+# still fires on "can't stand". Keep this list narrow: recent words ("yesterday", "this morning") are not history.
+_HISTORY = re.compile(
+    r"\b(\w+ (years?|months?) ago|last (time|year)|a (few|couple of) (years|months) (ago|back)|used to|in the past"
+    r"|history of|years back|when (he|she|they) (was|were) (a kitten|little|young))\b",
+    re.I,
+)
+_CLAUSE_END = re.compile(r"[.;!?,]|\b(and|but|so|then|now)\b", re.I)
+
+
+def _clause(utterance: str, start: int, end: int) -> str:
+    """The words around a match up to the nearest clause break on each side."""
+    before = [m.end() for m in _CLAUSE_END.finditer(utterance, 0, start)]
+    after = _CLAUSE_END.search(utterance, end)
+    return utterance[(before[-1] if before else 0) : (after.start() if after else len(utterance))]
+
+
 @dataclass(frozen=True)
 class RedFlagHit:
     flag_id: str
@@ -43,6 +61,8 @@ class RedFlagDetector:
                     prefix = utterance[max(0, m.start() - 30) : m.start()]
                     neg = _NEGATION.search(prefix)
                     if neg and not _STILL_GOING.search(neg.group(0)):
+                        continue
+                    if _HISTORY.search(_clause(utterance, m.start(), m.end())):
                         continue
                     return RedFlagHit(flag_id, m.group(0))
         return None

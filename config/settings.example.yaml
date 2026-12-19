@@ -26,6 +26,21 @@ llm:
   server_side_fallback: true       # retry policy declines on the fallback model automatically
   request_timeout_s: 20
 
+clef:
+  # A second emergency check on every caller line: Cloudflare's Clef-flash decision model (Workers AI), run next to
+  # the red-flag phrases while Claude prepares its reply. Either one firing starts the emergency response.
+  # The caller's last few lines go to Cloudflare (zero data retention). Costs well under a cent per call.
+  # Test it first from the clinic: bench/clef/README.md ("viability-cloud").
+  enabled: false
+  account_id: "${CLOUDFLARE_ACCOUNT_ID}"   # 32-character Account ID (Workers AI > Use REST API)
+  api_token: "${CLOUDFLARE_API_TOKEN}"     # Account > Workers AI > Read + Edit
+  model: "clef-flash"              # "clef" is larger and slower (~210 ms vs ~40 ms on Cloudflare's side)
+  threshold: 0.7                   # p(emergency) that counts; 0.7 had no false alarms in the 58-case test
+  use_urgency_choice: true         # also count Clef choosing "emergency" as the urgency
+  hold_reply_ms: 600               # hold the reply's first sentence this long for the check
+  timeout_s: 3                     # after this the check is dropped; phrases and Claude still apply
+  context_lines: 6                 # transcript lines sent with each check
+
 stt:
   provider: "deepgram"
   api_key: "${DEEPGRAM_API_KEY}"
