@@ -29,6 +29,8 @@ MAX_P95_MS = float(os.environ.get("MAX_P95_MS", 500))
 MIN_RECALL = float(os.environ.get("MIN_EMERGENCY_RECALL", 0.9))
 MAX_FA = float(os.environ.get("MAX_FALSE_ALARM_RATE", 0.1))
 CONCURRENT = int(os.environ.get("CONCURRENT_CALLS", 3))
+FULL = os.environ.get("FULL", "0") == "1"
+PROBE_LIMIT = 10  # x MAX_P95_MS
 
 
 def log(msg: str) -> None:
@@ -131,6 +133,18 @@ def main() -> None:
     log("today's red-flag phrases ...")
     report["regex"] = bench.score(cases, bench.run_regex(cases), "regex (today)")
 
+    log("timing probe: one short turn and one late-in-call turn ...")
+    report["probe"] = probe(cases)
+    log(f"probe: {report['probe']}")
+    if not FULL and report["probe"]["short_ms"] > PROBE_LIMIT * MAX_P95_MS:
+        report["checks"] = {f"single decision under {MAX_P95_MS:.0f} ms (probe)": False}
+        report["viable"] = False
+        (OUT / "report.json").write_text(json.dumps(report, indent=2))
+        md = render_probe(report)
+        (OUT / "report.md").write_text(md)
+        print(md)
+        return
+
     log("Clef-flash, one turn per case, 3 repeats ...")
     t0 = time.perf_counter()
     short, raw = bench.run_clef(cases, URL, repeat=3, long=False, threshold=0.5)
@@ -169,6 +183,36 @@ def main() -> None:
     md = render(report)
     (OUT / "report.md").write_text(md)
     print(md)
+
+
+def probe(cases: list[dict]) -> dict:
+    import yaml
+
+    qs = bench.clef_questions(yaml.safe_load((bench.ROOT / "config" / "script.yaml").read_text()))
+    ep = URL + "/v1/systemone"
+    bench.post(ep, {"state": "Caller: hi", "questions": qs}, timeout=1200)  # warm-up
+    short_state = f"Agent: {cases[1]['asked']}\nCaller: {cases[1]['said']}"
+    long_state = bench.EARLIER_CALL + short_state
+    s1, short_ms = bench.post(ep, {"state": short_state, "questions": qs}, timeout=1200)
+    _, long_ms = bench.post(ep, {"state": long_state, "questions": qs}, timeout=1200)
+    return {"short_ms": round(short_ms), "long_ms": round(long_ms), "usage": s1.get("usage"), "answer": s1.get("answers")}
+
+
+def render_probe(r: dict) -> str:
+    h, p = r["host"], r["probe"]
+    return "\n".join([
+        "# Clef-flash on CPU: viability report", "",
+        "**Verdict: NOT VIABLE as configured** (stopped after the timing probe; FULL=1 runs everything)", "",
+        f"- One short turn: {p['short_ms']} ms. One turn late in a call: {p['long_ms']} ms. "
+        f"The pass line is {MAX_P95_MS:.0f} ms.",
+        f"- Usage reported: {p.get('usage')}",
+        f"- CPU: {h.get('cpu_model')} (AVX2 {h.get('avx2')}, AVX-512 {h.get('avx512')}, AMX {h.get('amx')}), "
+        f"{h.get('logical_cpus_visible')} logical CPUs visible, memory {h.get('host_mem')}",
+        f"- Clef: {h.get('quant')}, {h.get('threads_for_clef')} threads, server {h.get('server_build')}",
+        f"- Red-flag phrases today, for reference: {r['regex']['emergencies_caught']} emergencies caught, "
+        f"{r['regex']['false_alarms']} false alarms",
+        "", f"Example answer: {json.dumps(p.get('answer'))[:1500]}",
+    ]) + "\n"
 
 
 def render(r: dict) -> str:

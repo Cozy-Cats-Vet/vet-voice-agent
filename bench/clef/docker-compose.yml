@@ -33,7 +33,9 @@ services:
         mv "$$f.part" "$$f"
         ls -l "$$f"
 
-  # llama.cpp CPU server. Clef needs llama.cpp b11430 or newer for its /v1/systemone endpoint.
+  # llama.cpp CPU server. Clef scores the whole input in one pass, so the batch sizes (-b/-ub) must hold the
+  # longest request (question list + call transcript), or the server answers HTTP 400 "input is too large".
+  # Clef needs llama.cpp b11430 or newer for its /v1/systemone endpoint.
   clef:
     image: ghcr.io/ggml-org/llama.cpp:server-b13499
     depends_on:
@@ -51,6 +53,7 @@ services:
         --host 0.0.0.0 --port 8080
         -t ${CLEF_THREADS:-8} -tb ${CLEF_THREADS:-8}
         --parallel ${CLEF_PARALLEL:-2} -c ${CLEF_CTX:-16384}
+        -b ${CLEF_BATCH:-4096} -ub ${CLEF_BATCH:-4096}
         -ngl 0 --metrics
     # Only reachable from this host. The agent's web portal already uses 8080.
     ports:
@@ -85,6 +88,8 @@ services:
       MIN_EMERGENCY_RECALL: ${MIN_EMERGENCY_RECALL:-0.9}
       MAX_FALSE_ALARM_RATE: ${MAX_FALSE_ALARM_RATE:-0.1}
       CONCURRENT_CALLS: ${CONCURRENT_CALLS:-3}
+      # A single decision slower than this many times MAX_P95_MS stops the test early with the timing. FULL=1 runs it all.
+      FULL: ${FULL:-0}
     volumes:
       - ./results:/results
 

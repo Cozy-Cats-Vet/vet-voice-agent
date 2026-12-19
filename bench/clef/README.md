@@ -41,6 +41,8 @@ Put these in a `.env` next to `docker-compose.yml`, or before the command (`CLEF
 | `CLEF_THREADS` | `8` | CPU threads llama.cpp uses. |
 | `CLEF_CPUS` | `8` | Docker CPU cap; keep it at least `CLEF_THREADS`. |
 | `CLEF_PARALLEL` | `2` | Requests the server handles at once (one per simultaneous call). |
+| `CLEF_BATCH` | `4096` | Batch size; must hold the longest request, since Clef scores it in one pass. |
+| `FULL` | `0` | `1` runs every check even when the first timing probe is far over the pass line. |
 | `CLEF_PORT` | `8090` | Host port, bound to 127.0.0.1 only. |
 | `MAX_P95_MS` | `500` | Pass line for latency. |
 | `MIN_EMERGENCY_RECALL` | `0.9` | Pass line for emergencies caught. |
