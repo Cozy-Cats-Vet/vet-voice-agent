@@ -72,6 +72,7 @@ src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -
 ```bash
 cp .env.example .env                                 # ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, SIP_PASSWORD, NectarVet creds,
                                                      # AMI_SECRET and RECORDINGS_HOST_PATH (call pop, staff calls)
+                                                     # CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN only if clef.enabled
 cp config/settings.example.yaml config/settings.yaml # PBX address, extension, transfer target
 pip install -e ".[dev,web]"
 ```

@@ -31,6 +31,7 @@ clef:
   # the red-flag phrases while Claude prepares its reply. Either one firing starts the emergency response.
   # The caller's last few lines go to Cloudflare (zero data retention). Costs well under a cent per call.
   # Test it first from the clinic: bench/clef/README.md ("viability-cloud").
+  # The two keys below go in .env (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN); they're only needed when enabled.
   enabled: false
   account_id: "${CLOUDFLARE_ACCOUNT_ID}"   # 32-character Account ID (Workers AI > Use REST API)
   api_token: "${CLOUDFLARE_API_TOKEN}"     # Account > Workers AI > Read + Edit
