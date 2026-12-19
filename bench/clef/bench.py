@@ -121,14 +121,35 @@ def clef_questions(script_yaml: dict) -> dict:
     }
 
 
+CF_RUN = "{base}/accounts/{account}/ai/run/@cf/cloudflare/{model}"
+
+
+def cloudflare() -> bool:
+    """Hosted Clef on Workers AI instead of a local llama.cpp server (set CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN)."""
+    return bool(os.environ.get("CLOUDFLARE_ACCOUNT_ID") and os.environ.get("CLOUDFLARE_API_TOKEN"))
+
+
+def systemone_url(base: str) -> str:
+    if cloudflare():
+        return CF_RUN.format(base=os.environ.get("CLOUDFLARE_API_BASE", "https://api.cloudflare.com/client/v4").rstrip("/"),
+                             account=os.environ["CLOUDFLARE_ACCOUNT_ID"], model=os.environ.get("CLEF_MODEL", "clef-flash"))
+    return base.rstrip("/") + "/v1/systemone"
+
+
 def post(url: str, body: dict, timeout: float = 120) -> tuple[dict, float]:
-    req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    if cloudflare() and "/ai/run/" in url:
+        headers["Authorization"] = "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"]
+        body = {"model": os.environ.get("CLEF_MODEL", "clef-flash"), **body}
+    req = urllib.request.Request(url, json.dumps(body).encode(), headers)
     t = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = json.loads(r.read())
     except urllib.error.HTTPError as e:  # show the server's complaint (e.g. a request shape it doesn't accept)
-        raise RuntimeError(f"{url} -> HTTP {e.code}: {e.read()[:2000].decode(errors='replace')}") from None
+        raise RuntimeError(f"{url.split('/accounts/')[0]} -> HTTP {e.code}: {e.read()[:2000].decode(errors='replace')}") from None
+    if isinstance(data, dict) and "answers" not in data and isinstance(data.get("result"), dict):
+        data = data["result"]  # Cloudflare's REST envelope: {"result": {...}, "success": true}
     return data, (time.perf_counter() - t) * 1000
 
 
@@ -172,7 +193,7 @@ def run_clef(cases: list[dict], url: str, repeat: int, long: bool, threshold: fl
     import yaml
 
     qs = clef_questions(yaml.safe_load((ROOT / "config" / "script.yaml").read_text()))
-    endpoint = url.rstrip("/") + "/v1/systemone"
+    endpoint = systemone_url(url)
     raw_example, out = None, []
     # warm-up (model load, first-request costs)
     post(endpoint, {"state": "Caller: hi", "questions": qs}, timeout=600)

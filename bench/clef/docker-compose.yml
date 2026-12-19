@@ -98,5 +98,31 @@ services:
       - ../../src/vetagent:/app/src/vetagent:ro
       - ../../config/script.yaml:/app/config/script.yaml:ro
 
+  # Same test against Clef hosted on Cloudflare Workers AI. No local model or server needed:
+  #   CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... docker compose run --rm viability-cloud
+  # (or put both in .env). The token needs the "Workers AI: Read" and "Workers AI: Edit" permissions.
+  viability-cloud:
+    build:
+      context: ../..
+      dockerfile: bench/clef/Dockerfile
+    profiles: ["cloud"]
+    environment:
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      CLEF_MODEL: ${CLEF_MODEL:-clef-flash}
+      CLEF_QUESTIONS: ${CLEF_QUESTIONS_CLOUD:-full}
+      RESULTS_DIR: /results/cloud
+      MAX_P95_MS: ${MAX_P95_MS:-500}
+      MIN_EMERGENCY_RECALL: ${MIN_EMERGENCY_RECALL:-0.9}
+      MAX_FALSE_ALARM_RATE: ${MAX_FALSE_ALARM_RATE:-0.1}
+      CONCURRENT_CALLS: ${CONCURRENT_CALLS:-3}
+      FULL: "1"
+      REQUIRE_CLOUDFLARE: "1"
+    volumes:
+      - ./results:/results
+      - ./:/app/bench/clef:ro
+      - ../../src/vetagent:/app/src/vetagent:ro
+      - ../../config/script.yaml:/app/config/script.yaml:ro
+
 volumes:
   clef-models:

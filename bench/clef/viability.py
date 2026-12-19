@@ -38,7 +38,9 @@ def log(msg: str) -> None:
 
 
 def host_info() -> dict:
-    info = {"python_platform": platform.platform(), "logical_cpus_visible": os.cpu_count()}
+    info = {"python_platform": platform.platform(), "logical_cpus_visible": os.cpu_count(),
+            "backend": f"Cloudflare Workers AI ({os.environ.get('CLEF_MODEL', 'clef-flash')})" if bench.cloudflare()
+            else f"local llama.cpp at {URL}"}
     try:
         cpuinfo = Path("/proc/cpuinfo").read_text()
         model = next((l.split(":", 1)[1].strip() for l in cpuinfo.splitlines() if l.startswith("model name")), "?")
@@ -58,6 +60,8 @@ def host_info() -> dict:
     info["threads_for_clef"] = os.environ.get("CLEF_THREADS")
     info["parallel_slots"] = os.environ.get("CLEF_PARALLEL")
     info["quant"] = os.environ.get("CLEF_QUANT")
+    if bench.cloudflare():
+        return info
     try:
         with urllib.request.urlopen(URL + "/props", timeout=10) as r:
             props = json.loads(r.read())
@@ -94,7 +98,7 @@ def concurrent_calls(cases: list[dict], n_calls: int) -> dict:
     import yaml
 
     qs = bench.clef_questions(yaml.safe_load((bench.ROOT / "config" / "script.yaml").read_text()))
-    endpoint = URL + "/v1/systemone"
+    endpoint = bench.systemone_url(URL)
     times: list[float] = []
     errors: list[str] = []
     lock = threading.Lock()
@@ -125,6 +129,8 @@ def concurrent_calls(cases: list[dict], n_calls: int) -> dict:
 
 
 def main() -> None:
+    if os.environ.get("REQUIRE_CLOUDFLARE") == "1" and not bench.cloudflare():
+        sys.exit("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (in .env next to docker-compose.yml, or on the command line).")
     OUT.mkdir(parents=True, exist_ok=True)
     cases = bench.load_cases()
     report: dict = {"host": host_info()}
@@ -189,7 +195,7 @@ def probe(cases: list[dict]) -> dict:
     import yaml
 
     qs = bench.clef_questions(yaml.safe_load((bench.ROOT / "config" / "script.yaml").read_text()))
-    ep = URL + "/v1/systemone"
+    ep = bench.systemone_url(URL)
     bench.post(ep, {"state": "Caller: hi", "questions": qs}, timeout=1200)  # warm-up
     short_state = f"Agent: {cases[1]['asked']}\nCaller: {cases[1]['said']}"
     long_state = bench.EARLIER_CALL + short_state
@@ -208,6 +214,7 @@ def render_probe(r: dict) -> str:
         f"- Usage reported: {p.get('usage')}",
         f"- CPU: {h.get('cpu_model')} (AVX2 {h.get('avx2')}, AVX-512 {h.get('avx512')}, AMX {h.get('amx')}), "
         f"{h.get('logical_cpus_visible')} logical CPUs visible, memory {h.get('host_mem')}",
+        f"- Backend: {h.get('backend')}",
         f"- Clef: {h.get('quant')}, {h.get('threads_for_clef')} threads, server {h.get('server_build')}",
         f"- Red-flag phrases today, for reference: {r['regex']['emergencies_caught']} emergencies caught, "
         f"{r['regex']['false_alarms']} false alarms",
@@ -221,7 +228,7 @@ def render(r: dict) -> str:
         "# Clef-flash on CPU: viability report", "",
         f"**Verdict: {'VIABLE' if r['viable'] else 'NOT VIABLE as configured'}**", "",
         *[f"- {'PASS' if ok else 'FAIL'}: {name}" for name, ok in r["checks"].items()], "",
-        "## Host", "",
+        "## Host", "", f"- Backend: {h.get('backend')}",
         f"- CPU: {h.get('cpu_model')} (AVX2 {h.get('avx2')}, AVX-512 {h.get('avx512')}, AMX {h.get('amx')}), "
         f"{h.get('logical_cpus_visible')} logical CPUs visible, memory {h.get('host_mem')}",
         f"- Clef: {h.get('quant')}, {h.get('threads_for_clef')} threads, {h.get('parallel_slots')} parallel slots, "

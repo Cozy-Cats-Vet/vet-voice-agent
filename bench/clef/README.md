@@ -17,6 +17,20 @@ docker compose down                  # stops it; the model stays in the clef-mod
 
 To remove everything afterwards: `docker compose down -v` (also deletes the downloaded model).
 
+## Or test Clef hosted on Cloudflare (no local model)
+
+1. In the Cloudflare dashboard, note your Account ID, and create an API token with **Workers AI: Read** and
+   **Workers AI: Edit** (My Profile > API Tokens > Create Token, or the "Workers AI" template).
+2. Put both in `bench/clef/.env` (it's git-ignored):
+   ```
+   CLOUDFLARE_ACCOUNT_ID=...
+   CLOUDFLARE_API_TOKEN=...
+   ```
+3. Run `docker compose run --rm viability-cloud`. It runs every check (full question set, 3 repeats, late-in-call turns,
+   3 calls at once) from the clinic's network, so the latency includes the internet round trip. Report:
+   `results/cloud/report.md`. The test sends only the made-up lines in `cases.jsonl`, about 200 requests (well under
+   a cent). `CLEF_MODEL=clef` tries the larger model.
+
 ## What's in it
 
 - `clef-model`: one-shot download of `Cloudflare_clef-flash-<quant>.gguf` from huggingface.co/bartowski/Cloudflare_clef-flash-GGUF
