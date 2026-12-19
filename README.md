@@ -530,7 +530,7 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
     consistency runner (scoring, pinned clock, starter scenarios valid).
   - **Holidays and lunch:** closed all day on a holiday, next opening skips holidays, emergencies only at lunch, the
-    lunch callback wording, lunch clipped to opening hours, and invalid dates or times refused.
+    lunch callback wording, and invalid dates or times refused (also on the Script page).
   - **Call pop:** AMI login and refused logins, a silent connection dropped, a bad event not dropping it, which AMI events pop (trunk or extension, one pop
     per call until hang-up, outbound never), the caller lookup arriving after the pop, the live page and its
     script policy, the test button's cross-site check, and a tab that falls behind reconnecting.
