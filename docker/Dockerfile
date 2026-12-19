@@ -19,7 +19,7 @@ RUN pip install --no-cache-dir /wheels/*.whl
 WORKDIR /app
 COPY pyproject.toml ./
 COPY src ./src
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir ".[web]"  # web extra: starlette/jinja2/uvicorn for the `web` portal
 COPY config ./config
 # settings.yaml, script.yaml and .env are mounted at runtime (see docker-compose.yml).
 ENTRYPOINT ["python", "-m", "vetagent", "--settings", "config/settings.yaml"]
