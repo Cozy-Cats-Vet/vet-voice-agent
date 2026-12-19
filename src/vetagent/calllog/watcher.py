@@ -13,7 +13,7 @@ import logging
 import os
 import time
 import wave
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -44,8 +44,11 @@ def list_recordings(root: Path, months: list[str], pattern: str) -> list[str]:
 
 
 def scan(store: CallLogStore, cfg: CallLogSettings, tz: ZoneInfo, months: list[str], priority: int,
-         stable_scans: int, now: datetime | None = None) -> int:
-    """One pass over the given month folders. Returns how many jobs changed. A dropped NAS mount skips the pass."""
+         stable_scans: int, now: datetime | None = None, keep_days: int = 0) -> int:
+    """One pass over the given month folders. Returns how many jobs changed. A dropped NAS mount skips the pass.
+
+    keep_days (keep_call_records_days): recordings already older than this are recorded as skipped, never sent,
+    since retention would delete their transcript within the hour anyway."""
     now = now or datetime.now(timezone.utc)
     try:
         paths = list_recordings(Path(cfg.recordings_dir), months, cfg.recording_glob)
@@ -62,6 +65,13 @@ def scan(store: CallLogStore, cfg: CallLogSettings, tz: ZoneInfo, months: list[s
             continue
         parsed = parse_filename(os.path.basename(path), cfg.filename_regex, cfg.timestamp_format, tz)
         st = stats[path]
+        started = parse_iso(parsed.started_at) or datetime.fromtimestamp(st.st_mtime, timezone.utc)
+        if keep_days > 0 and now - started > timedelta(days=keep_days):
+            job_id = store.insert_job(path, parsed, st.st_size, priority, state="skipped", now=now_s)
+            if job_id is not None:
+                store.mark_skipped(job_id, "older than keep_call_records_days")
+                changed += 1
+            continue
         # A file untouched for a day is long finished: no need to watch it grow.
         old = st.st_size > 0 and now.timestamp() - st.st_mtime >= 86400
         job_id = store.insert_job(path, parsed, st.st_size, priority, state="stable" if old else "detected",
@@ -114,8 +124,9 @@ def _maybe_skip(store: CallLogStore, cfg: CallLogSettings, job: dict, duration: 
 class Watcher:
     """Remembers when each scan last ran, so the service can call `tick()` on a short timer."""
 
-    def __init__(self, store: CallLogStore, cfg: CallLogSettings, tz: ZoneInfo, clock=time.monotonic):
-        self.store, self.cfg, self.tz, self.clock = store, cfg, tz, clock
+    def __init__(self, store: CallLogStore, cfg: CallLogSettings, tz: ZoneInfo, clock=time.monotonic,
+                 keep_days: int = 0):
+        self.store, self.cfg, self.tz, self.clock, self.keep_days = store, cfg, tz, clock, keep_days
         self._last_live = self._last_backfill = None
 
     def tick(self) -> int:
@@ -128,12 +139,12 @@ class Watcher:
             self._last_live = t
             changed += scan(self.store, self.cfg, self.tz,
                             live_months(local, self.cfg.month_dir_format, self.cfg.month_grace_hours),
-                            LIVE, self.cfg.stable_scans)
+                            LIVE, self.cfg.stable_scans, keep_days=self.keep_days)
         if self.cfg.backfill_months > 1 and (self._last_backfill is None
                                             or t - self._last_backfill >= self.cfg.backfill_scan_interval_s):
             self._last_backfill = t
             # Old months are not being written to any more: one look is enough to call a file finished.
             changed += scan(self.store, self.cfg, self.tz,
                             backfill_months(local, self.cfg.month_dir_format, self.cfg.backfill_months),
-                            BACKFILL, 1)
+                            BACKFILL, 1, keep_days=self.keep_days)
         return changed

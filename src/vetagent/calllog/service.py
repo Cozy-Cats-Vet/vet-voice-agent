@@ -42,7 +42,7 @@ class CallLogService:
         self.tz = tz
         self.load_script = load_script
         self.store = store or CallLogStore(settings.resolve(self.cfg.db))
-        self.watcher = Watcher(self.store, self.cfg, tz)
+        self.watcher = Watcher(self.store, self.cfg, tz, keep_days=settings.keep_call_records_days)
         self.deepgram_key = settings.stt.api_key or os.environ.get("DEEPGRAM_API_KEY", "")
         self._anthropic = anthropic_client
         self._http = http
@@ -108,11 +108,24 @@ class CallLogService:
 
     def tidy_once(self) -> None:
         self.store.requeue_retryable(self.cfg.max_attempts, self.cfg.retry_after_s)
+        self.fail_vanished()
         self.store.prune_legs()
         removed = self.store.delete_older_than(self.settings.keep_call_records_days)
         if removed:
             log.info("removed transcripts of %d staff-call recordings older than %d days", removed,
                      self.settings.keep_call_records_days)
+
+    def fail_vanished(self) -> int:
+        """Recordings that disappeared from the NAS before they finished: the watcher only looks at files that are
+        there, so without this they would wait forever (and hold back their call's summary). A month folder that
+        isn't there at all (NAS not mounted) is left alone."""
+        gone = 0
+        for job in self.store.jobs_in_state("detected"):
+            path = job["source_path"]
+            if os.path.isdir(os.path.dirname(path)) and not os.path.exists(path):
+                self.store.mark_failed(job["id"], "the recording disappeared from the NAS before it finished")
+                gone += 1
+        return gone
 
     # ---- clients ---------------------------------------------------------------------------
 

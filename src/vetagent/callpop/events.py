@@ -9,6 +9,10 @@ Two ways to match, usable together (but a call can then match twice):
   share the source channel and are collapsed. Outbound calls have the trunk as the destination, so they never
   match (an earlier Newchannel-based version of the old relay popped the clinic's own number on outbound calls).
 
+Each call pops once per rule: a call that rings for a long time, rolls over to another ring group or is
+transferred makes more DialBegin events, but they share the call's Linkedid (or, on an old Asterisk, its source
+channel), so they are recognised until the caller's channel hangs up.
+
 Asterisk sends either `Event: Dial` with `SubEvent: Begin` and a `Destination` field (older), or
 `Event: DialBegin` with a `DestChannel` field (newer, what the clinic's UCM sends). Both are handled.
 """
@@ -26,7 +30,9 @@ CHANNEL_NAME_RE = re.compile(r"/([A-Za-z0-9_]+)-")
 # Asterisk's various spellings of "no caller name".
 UNKNOWN_NAMES = {"", "unknown", "<unknown>", "cid:unavailable", "anonymous"}
 
-DEDUP_WINDOW_S = 30
+# A call pops once per rule until its caller's channel hangs up. If that Hangup is missed (AMI reconnect), the
+# entry is dropped after this long anyway.
+MAX_CALL_S = 4 * 3600
 
 
 def channel_name(channel: str | None) -> str | None:
@@ -56,36 +62,45 @@ class IncomingCall:
 class CallMatcher:
     watch_extension: str | None = None
     watch_trunks: set[str] = field(default_factory=set)
-    dedup_window_s: float = DEDUP_WINDOW_S
+    max_call_s: float = MAX_CALL_S
     clock: callable = time.monotonic
-    _seen: dict[str, float] = field(default_factory=dict)
+    _seen: dict[str, tuple[float, str]] = field(default_factory=dict)  # "rule|call" -> (first seen, source channel)
 
     def match(self, event: dict) -> list[IncomingCall]:
         """The calls this event announces: none for most events, two if both rules match."""
+        if event.get("Event") == "Hangup":
+            self._hung_up(event.get("Channel") or "")
+            return []
         if not is_dial_begin(event):
             return []
         number = (event.get("CallerIDNum") or event.get("CallerID") or "").strip()
         if not number or number.lower() in UNKNOWN_NAMES:
             number = "Unknown"
         name = caller_name(event)
+        source = event.get("Channel") or ""
+        call_key = (event.get("Linkedid") or "").strip() or source
         calls = []
         if self.watch_extension:
             dest = event.get("Destination") or event.get("DestChannel") or ""
-            if channel_name(dest) == str(self.watch_extension):
+            if channel_name(dest) == str(self.watch_extension) and self._first_sighting(f"ext|{call_key}", source):
                 calls.append(IncomingCall(number, name, f"extension:{self.watch_extension}", dest))
         if self.watch_trunks:
-            source = event.get("Channel") or ""
             trunk = channel_name(source)
-            if trunk in self.watch_trunks and self._first_sighting(source):
+            if trunk in self.watch_trunks and self._first_sighting(f"trunk|{call_key}", source):
                 calls.append(IncomingCall(number, name, f"trunk:{trunk}", source))
         return calls
 
-    def _first_sighting(self, channel: str) -> bool:
+    def _first_sighting(self, key: str, source: str) -> bool:
         now = self.clock()
-        cutoff = now - self.dedup_window_s
-        for ch in [c for c, at in self._seen.items() if at < cutoff]:
-            del self._seen[ch]
-        if channel in self._seen:
+        cutoff = now - self.max_call_s
+        for k in [k for k, (at, _) in self._seen.items() if at < cutoff]:
+            del self._seen[k]
+        if key in self._seen:
             return False
-        self._seen[channel] = now
+        self._seen[key] = (now, source)
         return True
+
+    def _hung_up(self, channel: str) -> None:
+        if channel:
+            for k in [k for k, (_, src) in self._seen.items() if src == channel]:
+                del self._seen[k]

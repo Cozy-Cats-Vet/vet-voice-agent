@@ -207,6 +207,11 @@ the client and pets, on the page and as desktop notifications. See [docs/callpop
   port: keep `web.host` at 127.0.0.1 when the proxy runs on the same machine, or otherwise firewall the port to
   the proxy's address. Set `web.forwarded_allow_ips` to the proxy's address so logs show real client IPs. Pages
   aren't cached and can't be framed, and everything callers said is escaped.
+- **Staff calls and call pop raise the stakes.** With `calllog` on, the page serves whole staff conversations and
+  their audio; with `callpop` on, a live feed of who is calling. An IP allowlist alone then isn't enough: set
+  `web.allowed_hosts` to the page's own name (otherwise a web page a staff member opens could reach the portal
+  through DNS rebinding), and add a sign-in at the proxy (basic auth, or the clinic's single sign-on), at least
+  for `/staff`. The portal logs a warning at start-up when either is on and `web.allowed_hosts` is empty.
 
 ### Script page (editing script.yaml)
 

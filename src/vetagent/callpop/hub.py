@@ -49,6 +49,9 @@ class CallHub:
         self.subscribers.add(q)
         return q
 
+    def is_subscribed(self, q: asyncio.Queue) -> bool:
+        return q in self.subscribers
+
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self.subscribers.discard(q)
 
@@ -56,7 +59,7 @@ class CallHub:
         for q in list(self.subscribers):
             try:
                 q.put_nowait(message)
-            except asyncio.QueueFull:  # a stuck tab: drop it, it reconnects and gets the recent list
+            except asyncio.QueueFull:  # a stuck tab: drop it; its stream ends, and the page reconnects and gets the recent list
                 self.subscribers.discard(q)
 
     def incoming(self, call: IncomingCall) -> dict:

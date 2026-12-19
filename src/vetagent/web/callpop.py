@@ -97,6 +97,8 @@ def routes(callpop: CallPop, render, same_origin) -> list[Route]:
                         message = await asyncio.wait_for(queue.get(), STATUS_EVERY_S)
                     except asyncio.TimeoutError:
                         message = {"type": "status", **callpop.status()}
+                    if not callpop.hub.is_subscribed(queue):
+                        return  # dropped for falling behind: end the stream so the page reconnects afresh
                     yield _sse(message)
             finally:
                 callpop.hub.unsubscribe(queue)

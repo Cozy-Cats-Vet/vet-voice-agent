@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import math
 from datetime import date
 from pathlib import Path
@@ -124,9 +125,10 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         if calllog is not None and filters["outcome"] in ("", "staff"):
             from .staffcalls import staff_calls
 
-            calls = sorted(calls + staff_calls(calllog, tz, store.all(), q=filters["q"], urgency=filters["urgency"],
-                                               day_from=day_from, day_to=day_to),
-                           key=lambda c: c.started, reverse=True)
+            # In a thread: a long history takes a moment to read, and call pop and the AMI share this event loop.
+            staff = await asyncio.to_thread(staff_calls, calllog, tz, store.all(), q=filters["q"],
+                                            urgency=filters["urgency"], day_from=day_from, day_to=day_to)
+            calls = sorted(calls + staff, key=lambda c: c.started, reverse=True)
         pages = max(1, math.ceil(len(calls) / web.page_size))
         try:
             page = min(max(1, int(p.get("page", "1"))), pages)
@@ -356,6 +358,10 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
             if callpop:
                 await callpop.stop()
 
+    if (callpop is not None or calllog is not None) and not settings.web.allowed_hosts:
+        logging.getLogger("vetagent.web").warning(
+            "web.allowed_hosts is empty while call pop or staff calls are on: set it to the portal's own name "
+            "(see README, Access)")
     middleware = [Middleware(SecurityHeadersMiddleware)]
     if settings.web.allowed_hosts:  # refuse requests for other host names (DNS rebinding, stray proxies)
         middleware.insert(0, Middleware(TrustedHostMiddleware, allowed_hosts=settings.web.allowed_hosts))

@@ -31,6 +31,8 @@ memory, so a portal restart clears them).
    - `watch_trunks: ["trunk_5"]` pops every inbound call on that trunk once, whichever phones it rings
      (ring groups, queues, IVR). This is usually what you want.
    - `watch_extension: "105"` pops calls that ring that one extension.
+   Either way a call pops once: ringing on, rolling over to another ring group or a transfer doesn't pop it again
+   until the caller hangs up.
    Trunk names are the part of the AMI channel before the `-`, e.g. `trunk_5` in `PJSIP/trunk_5-000011a2`.
 4. **Record link.** Open a client in NectarVet, copy the address, and replace the client's ID with
    `{client_id}`. Put that in `record_url`.

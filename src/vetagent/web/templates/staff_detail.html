@@ -19,6 +19,7 @@
   {% if call.red_flags %}<p class="danger-text">Emergency words heard: {{ call.red_flags | join(", ") }}</p>{% endif %}
   {% elif call.status == "pending" %}<p class="sub">Still transcribing. Reload in a minute.</p>
   {% elif call.status == "failed" %}<p class="sub">This call could not be transcribed. See the <a href="/staff/pending">queue</a>.</p>
+  {% elif call.status == "no_summary" %}<p class="sub">This call has no summary{% if summary_error %} (Claude couldn't write one: {{ summary_error }}){% else %} (imported from the old call-log){% endif %}. The transcript is below.</p>
   {% else %}<p class="sub">The summary is being written.{% if summary_error %} Last try failed: {{ summary_error }}{% endif %}</p>
   {% endif %}
 </section>

@@ -41,12 +41,27 @@ def test_trunk_watch_pops_a_ring_group_call_once():
     assert pops == [IncomingCall("4105550142", "MORALES DANA", "trunk:trunk_5", "PJSIP/trunk_5-000011a2")]
 
 
-def test_trunk_dedup_expires():
+def test_a_call_pops_once_until_it_hangs_up():
+    now = [0.0]
+    m = CallMatcher(watch_trunks={"trunk_5"}, watch_extension="105", clock=lambda: now[0])
+    ring = dict(RING_GROUP[0], Linkedid="1700.1", DestChannel="PJSIP/105-000011a3")
+    assert len(m.match(ring)) == 2  # both rules
+    now[0] = 45  # still ringing, rolled over to another group, or transferred: same call, no new pop
+    assert m.match(dict(ring, DestChannel="PJSIP/105-000011b0")) == []
+    assert m.match({"Event": "Hangup", "Channel": "PJSIP/105-000011b0", "Linkedid": "1700.1"}) == []
+    assert m.match(dict(ring, DestChannel="PJSIP/105-000011b1")) == []  # a phone hanging up isn't the call ending
+    m.match({"Event": "Hangup", "Channel": ring["Channel"], "Linkedid": "1700.1"})
+    assert len(m.match(ring)) == 2  # the caller hung up: the same ids again would be a new call
+
+
+def test_a_missed_hangup_is_forgotten_eventually():
     now = [0.0]
     m = CallMatcher(watch_trunks={"trunk_5"}, clock=lambda: now[0])
     assert m.match(RING_GROUP[0])
-    now[0] = 31
-    assert m.match(RING_GROUP[0])  # same channel long after: a new pop (channel ids aren't reused anyway)
+    now[0] = 60
+    assert m.match(RING_GROUP[0]) == []
+    now[0] = m.max_call_s + 1
+    assert m.match(RING_GROUP[0])
 
 
 def test_outbound_call_through_a_trunk_never_pops():
@@ -252,6 +267,19 @@ async def test_event_stream_sends_recent_calls_and_status(cp_settings, pims):
     assert live["type"] == "incoming_call" and live["number"] == "105"
     await body.aclose()
     assert not cp.hub.subscribers
+    await cp.stop()
+
+
+async def test_a_dropped_tab_stream_ends_so_the_page_reconnects(cp_settings, pims):
+    app = create_app(cp_settings, TZ, pims=pims)
+    cp = app.state.callpop
+    route = next(r for r in app.routes if getattr(r, "path", "") == "/callpop/events")
+    body = (await route.endpoint(None)).body_iterator
+    await body.__anext__()  # hello
+    for _ in range(101):  # the tab isn't reading: its queue overflows and it is dropped
+        cp.hub.incoming(IncomingCall("105", None, "test"))
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(body.__anext__(), 1)
     await cp.stop()
 
 
