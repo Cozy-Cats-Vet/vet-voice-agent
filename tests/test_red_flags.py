@@ -64,6 +64,14 @@ MUST_MATCH = {
     "it's been bleeding for twenty minutes": "bleeding",
     "she's struggling having her kittens": "birth",
     "a kitten is stuck": "birth",
+    # Misses listed in docs/call-flow-for-review.md (written before this list was broadened).
+    "he keeps trying to pee but nothing": "urinary_block",
+    "he's crying in the litter box": "urinary_block",
+    "she's been vomiting all day": "gi_blood",
+    "she's bleeding from her paw and it won't stop": "bleeding",
+    "he isn't breathing right": "breathing",
+    "she licked the dog's Frontline": "toxin",
+    "she had a fit": "seizure",
     # History in one clause, a current emergency in the next: still an emergency.
     "he got hit by a car last year and now he can't stand": "collapse",
 }

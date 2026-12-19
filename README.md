@@ -5,7 +5,8 @@ The agent registers to the clinic PBX as an ordinary SIP extension. When the fro
 1. Looks the caller up in the practice-management system (NectarVet) by caller ID.
 2. Greets them right away, by name if they're on file.
 3. Holds a conversation driven by `config/script.yaml`: picks the matching flow (sick pet, appointment, refill, general), asks that flow's questions, and follows the guidance written for each one.
-4. Watches for emergencies in two ways: red-flag phrases checked in code on every utterance, and the model's own triage.
+4. Watches for emergencies in up to three ways: red-flag phrases checked in code on every utterance, an optional
+   second check by Cloudflare's Clef decision model on every utterance, and the model's own triage.
 5. Takes appointment requests and messages, transfers to staff when needed, and logs the call to the client's NectarVet record.
 
 ```
@@ -55,6 +56,8 @@ src/vetagent/session.py     one call: STT → safety → Claude → TTS, transfe
 src/vetagent/llm.py         Claude streaming + tool loop
 src/vetagent/tools.py       tools the model can call, per-call state
 src/vetagent/safety.py      red-flag detector
+src/vetagent/clef.py        optional second emergency check (Clef-flash on Cloudflare Workers AI)
+bench/clef/                 emergency/intent benchmark and Docker test kit for Clef (local CPU or Cloudflare)
 src/vetagent/script.py      script model + system-prompt rendering
 src/vetagent/pims/          PIMS interface, mock, NectarVet GraphQL client
 src/vetagent/speech/        Deepgram streaming STT and Aura TTS
@@ -198,7 +201,11 @@ Suggested order: `prompt` → `simulate` (tune the script) → `sip-test` agains
 - **Red flags** (checked in code on every utterance): urinary blockage now also matches "in and out of the litter box";
   new flags cover back-leg paralysis (possible blood clot), swallowed string or thread, and open-mouth breathing or
   panting; lily pollen or water, dog flea products, permethrin, acetaminophen and essential oils were added to toxins.
-  The dog bloat flag was removed.
+  The dog bloat flag was removed. Later additions: blood in vomit or stool and repeated vomiting (`gi_blood`),
+  difficult birth (`birth`), "not peeing", "just drops" and crying in the litter box, whitish gums, heaving or
+  open-mouth breathing, seizures described without the word ("paddling", "had a fit"), "won't get up", bites and
+  puncture wounds, hot car and heat stroke, and bleeding that won't stop. Past history in the same clause ("had a
+  seizure two years ago") no longer fires.
 - **Booking types** are limited to cats. The mock clients' pets are all cats, and the speech keyterms are cat drugs and
   terms.
 
@@ -552,6 +559,9 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
 - **Logs:** what callers say and key in is logged only with `-v` (debug). Normal logs carry call events and numbers;
   the full transcript lives in the call record. Google Chat webhook URLs are never logged.
 - **Web page:** besides the reverse proxy, you can set `web.allowed_hosts` so the page answers only to its own name.
+- **Clef emergency check** (`clef`, off by default): the last few lines of what was said on the call (by default 6)
+  go to Cloudflare Workers AI with each caller line. Cloudflare lists the model as zero data retention. No records
+  data is sent.
 - **Staff calls** (`calllog`, off by default): recordings of calls staff answered go to Deepgram with model-training
   opt-out and card-number masking, and their transcripts (never audio) go to Claude for a summary. The portal then
   shows whole staff conversations, so keep it limited to clinic computers. See [docs/calllog.md](docs/calllog.md).
@@ -587,14 +597,19 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 
 ## What has been tested
 
-- **`pytest`: 339 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 387 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, and the startup warning for sample values.
   - **Red flags:** a must-match and a must-not-match list of cat phrasings (such as "he stopped breathing" matching
-    while "no straining in the litter box" doesn't), and cat words such as kitten, kitty and feline.
+    while "no straining in the litter box" doesn't), past history not firing, the 58 labeled lines in
+    `bench/clef/cases.jsonl`, and cat words such as kitten, kitty and feline.
+  - **Clef emergency check:** the Cloudflare request (account, token, the last lines of the call, the triage list) and
+    reply envelope, thresholds, off unless configured, a flag before the reply (reply dropped, emergency transfer), a
+    flag after it (emergency line follows, history kept valid), a failed check ignored, and the phrase list going
+    first without waiting for Clef.
   - **Caller ID and keypad:** SIP header parsing, internal-extension callers, the attended-transfer hand-over, only the
     PBX allowed to send calls, cleaned display names, keypad entry (`#`, digit count, timeout, `*` to start over with a
     spoken prompt, read-back, too-short prompt, barge-in), callback read-back.
