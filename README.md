@@ -17,6 +17,14 @@ The agent registers to the clinic PBX as an ordinary SIP extension. When the fro
                                                      NectarVet (lookup, call note) ◀┘
 ```
 
+A second process, the **staff portal** (`python -m vetagent web`, the `portal` service in docker-compose.yml), serves:
+
+- **Calls and Messages:** the agent's calls and the messages it took. With `calllog` on, every call staff answered or
+  made is listed beside them too, transcribed by Deepgram and summarized by Claude ([docs/calllog.md](docs/calllog.md)).
+- **Call pop:** incoming calls from the PBX's AMI with the NectarVet client and cats, on the page and as desktop
+  notifications ([docs/callpop.md](docs/callpop.md)).
+- **Script:** an editor for `config/script.yaml`.
+
 ## Model choice
 
 **Claude Sonnet 5.5** (`claude-sonnet-5-5`) at effort `low`:
@@ -51,6 +59,7 @@ src/vetagent/script.py      script model + system-prompt rendering
 src/vetagent/pims/          PIMS interface, mock, NectarVet GraphQL client
 src/vetagent/speech/        Deepgram streaming STT and Aura TTS
 src/vetagent/simulate.py    type-as-the-caller simulator
+src/vetagent/web/           staff portal: calls, messages, script editor, call pop and staff-call pages
 src/vetagent/callpop/       call pop: AMI watcher and caller lookup for the portal's /callpop page
 src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -> Claude summary (docs/calllog.md)
 ```
@@ -58,9 +67,21 @@ src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -
 ## Setup
 
 ```bash
-cp .env.example .env                                 # ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, SIP_PASSWORD, NectarVet creds
+cp .env.example .env                                 # ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, SIP_PASSWORD, NectarVet creds,
+                                                     # AMI_SECRET and RECORDINGS_HOST_PATH (call pop, staff calls)
 cp config/settings.example.yaml config/settings.yaml # PBX address, extension, transfer target
-pip install -e ".[dev]"
+pip install -e ".[dev,web]"
+```
+
+On the clinic server, Docker Compose runs two services from the same image:
+
+- `vetagent` runs the agent (`run`). Host networking for SIP and RTP; `config/` is mounted read-only.
+- `portal` runs the staff portal (`web`) on `web.host:web.port` (127.0.0.1:8080), behind the clinic's reverse proxy.
+  It mounts `config/` read-write (the Script page saves there), `logs/`, `data/` (the staff-call database) and the
+  UCM's recordings share read-only from `RECORDINGS_HOST_PATH`.
+
+```bash
+docker compose up -d --build            # both services; settings.yaml is read from ./config, never baked into the image
 ```
 
 pjsua2, the PJSIP Python bindings, isn't on PyPI. The easiest route is Docker: `docker compose build` compiles it in `docker/Dockerfile`. To build it by hand, follow the steps in that file: configure, make, then `make` and `pip install .` in `pjsip-apps/src/swig/python`. Only the `run` and `sip-test` commands need it.
@@ -158,6 +179,8 @@ python -m vetagent consistency --runs 5    # replay config/scenarios.yaml throug
 python -m vetagent test-alert after_hours   # post a test alert to the after-hours Chat space
 python -m vetagent web                     # call records page (serve it behind the reverse proxy)
 python -m vetagent calllog status          # staff calls: what is queued, failed or waiting for a summary
+python -m vetagent calllog requeue 123     # try a failed staff-call recording again
+python -m vetagent calllog import OLD_DB   # one-time import of the old call-log transcripts (docs/calllog.md)
 python -m vetagent sip-test                # register; answer with beep + echo; then transfer (no cloud keys needed)
 python -m vetagent run                     # the real agent
 ```
@@ -183,8 +206,14 @@ Have the medical director review the triage lists and red flags before go-live.
 
 ## Call records page
 
-`python -m vetagent --settings config/settings.yaml web` serves a read-only page of the calls the agent has
-handled. It reads the JSON logs in `call_log_dir`. Install it with `pip install -e '.[web]'`.
+`python -m vetagent --settings config/settings.yaml web` serves the staff portal. Its Calls page lists the calls the
+agent has handled, read from the JSON logs in `call_log_dir`. Install it with `pip install -e '.[web]'`.
+
+With `calllog.enabled`, the same list also shows calls staff answered or made (chips "Answered by staff" or "Outgoing
+call by staff", plus "Transferred from AI agent" when the agent handed that caller over just before). Each has its own
+page with Claude's summary, the transcript of every leg and the recordings, and `/staff/pending` shows the
+transcription queue with a **Try again** button. The outcome filter adds "Staff calls" and "Any AI agent call". See
+[docs/calllog.md](docs/calllog.md).
 
 With `callpop.enabled`, the same process also runs the **Call pop** page: incoming calls from the PBX, with
 the client and pets, on the page and as desktop notifications. See [docs/callpop.md](docs/callpop.md).
@@ -382,14 +411,24 @@ I'd recommend doing the first, and the second only where it clearly helps.
 
 ## Same-day problems
 
-Same-day problems go to staff. **While the clinic is open**, the agent transfers the call (`transfer_to_staff`, urgency
-`same_day`) after saying the same-day sentence from `phrases`. **When the clinic is closed, or if the transfer didn't go
+Same-day problems go to staff. **While the clinic is open** (and not on its lunch break), the agent transfers the call (`transfer_to_staff`, urgency
+`same_day`) after saying the same-day sentence from `phrases`. **When the clinic is closed, at lunch, or if the transfer didn't go
 through**, it takes an urgent message (urgency `same_day`) with the symptoms in the caller's words. It says the team
 will call back as soon as possible and points to the emergency hospital if the cat gets worse. This is enforced in
 code: `request_appointment` and the booking tools refuse anything same-day and say which of the two to do. Once a call
 reaches same-day it can't be lowered, so a later "routine" request on the same call is refused too.
 
 ## When things go wrong, after hours, and long or silent calls
+
+- **Holidays.** `clinic.holidays` lists days the clinic is closed all day, handled exactly like after hours. `"12-25"`
+  repeats every year; `"2026-11-26"` is that day only. Today the list is Christmas Day and New Year's Day. The agent
+  tells callers it's closed for the holiday, and "when we next open" skips holidays.
+- **Lunch break.** `clinic.lunch_break` (12:00 to 1:00 PM) is time staff don't answer the phone. Emergencies are still
+  transferred, with the emergency hospital as the fallback. Same-day problems and requests for a person become
+  messages, and callers are told the team will call back after lunch (`messages.callback_at_lunch`, "after 1 PM").
+  If Claude fails during lunch, the fixed lines `fallbacks.trouble_lunch` and `cant_help_lunch` are used. A day whose
+  hours end before lunch starts (such as a Saturday closing at noon) has no lunch break; only the part inside opening
+  hours counts.
 
 - **After hours, nobody gets transferred.** `transfer_to_staff` is refused in code while the clinic is closed. The
   agent says the team has gone home and offers a message (`fallbacks.staff_gone_home`). The one exception is an
@@ -410,8 +449,8 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
   inbox.
 - **Long calls.** After `wrap_up_after_min` (10) the model is told to wrap up. At `max_call_min` (15) a fixed line ends
   the call.
-- **Callback promises.** The agent tells callers only what `messages.callback_when_open` and `callback_when_closed`
-  say ("after we open tomorrow at 8 AM"). Set these to what the team can actually keep.
+- **Callback promises.** The agent tells callers only what `messages.callback_when_open`, `callback_when_closed` and
+  `callback_at_lunch` say ("after we open tomorrow at 8 AM"). Set these to what the team can actually keep.
 - **End of life.** A `pet_passed` flow handles a cat that has died, euthanasia and aftercare. It asks no triage
   questions, offers sympathy once, and asks staff to stop reminders. Have the team review the wording.
 - **Someone calling for another person's cat** (family, pet sitter): the agent helps and notes the caller's name and
@@ -466,7 +505,7 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 
 ## What has been tested
 
-- **`pytest`: 247 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 339 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
@@ -490,6 +529,15 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
     keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save).
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
     consistency runner (scoring, pinned clock, starter scenarios valid).
+  - **Holidays and lunch:** closed all day on a holiday, next opening skips holidays, emergencies only at lunch, the
+    lunch callback wording, lunch clipped to opening hours, and invalid dates or times refused.
+  - **Call pop:** AMI login and refused logins, a silent connection dropped, a bad event not dropping it, which AMI events pop (trunk or extension, one pop
+    per call until hang-up, outbound never), the caller lookup arriving after the pop, the live page and its
+    script policy, the test button's cross-site check, and a tab that falls behind reconnecting.
+  - **Staff calls:** recording names and direction, finished-file detection, backfill and retention, agent and
+    too-short recordings skipped, the Deepgram request (training opt-out, card masking) and response, retries,
+    restart recovery, joining a transfer's legs (never with an unrelated call), the summary prompt and red flags,
+    the old call-log import, and the portal list, detail, audio and queue pages.
   - **NectarVet client** against a mock shaped like the docs: field mapping, tokens, permission errors,
     `addCommunication`.
 - **SIP against a local Asterisk PBX** (`sip-test` mode): registration, answering, two-way audio (beep and echo), and
@@ -500,4 +548,5 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
   were picked up. With no identity headers, the agent stayed on "internal extension" as intended.
 - **Keypad against the same Asterisk:** RFC 2833 and SIP INFO both delivered every key exactly once.
 - **Not yet tested against the live services:** Claude, Deepgram and NectarVet weren't reachable from the build
-  environment. Run `simulate` with your Anthropic key first, then `run` with Deepgram.
+  environment. Call pop and staff calls haven't yet run against the clinic's UCM (AMI field names), NAS share,
+  Deepgram batch API or Claude summaries. Run `simulate` with your Anthropic key first, then `run` with Deepgram.
