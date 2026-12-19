@@ -273,6 +273,8 @@ red_flags:
   # Negations just before a phrase ("not", "no", "hasn't", "won't"...) cancel it, except "hasn't stopped".
   # VET SIGN-OFF NEEDED: these lists were tightened in review (fewer false alarms from calm answers,
   # more cat emergencies caught). tests/test_red_flags.py lists phrases that must and must not match.
+  # Broadened Dec 2026 after the Clef comparison (bench/clef): the 58 lines in bench/clef/cases.jsonl must also pass.
+  # An optional second check (settings.yaml "clef") scores every caller line against triage.emergency below.
   - id: "breathing"
     patterns:
       - "can'?t breathe"
@@ -282,17 +284,20 @@ red_flags:
       - "trouble breathing"
       - "choking"
       - "gasping"
-      - "(blue|pale|white|gr[ae]y) (gums|tongue)"
-      - "gums (are|look|turned) (blue|pale|white|gr[ae]y)"
+      - "(blue|pale|white|whitish|gr[ae]y) (gums|tongue)"
+      - "gums (are|look|looks|turned|went) (kind of |kinda |really |very |a bit |sort of )?(blue|bluish|pale|white|whitish|gr[ae]y)"
       - "breathing with (his|her|its|their|the) mouth open"
+      - "(isn'?t|is not|not) breathing (right|normally|normal|well|properly|good)"
+      - "breathing\\b.{0,30}\\bmouth (is |wide )?open"
       - "open.mouth(ed)? breathing"
       - "mouth (is )?open (and|while) (breathing|panting)"
       - "(is|keeps|started|been|she'?s|he'?s|it'?s) panting"
-      - "breathing (really |very |so |super )?(fast|hard|heavy|heavily|rapidly|quickly)"
+      - "breathing (is |seems |looks )?(really |very |so |super )?(fast|hard|heavy|heavily|rapidly|quickly)"
+      - "(sides|belly|chest|stomach) (are |is )?heaving"
   - id: "collapse"
-    patterns: ["collapsed", "unresponsive", "won'?t wake", "passed out", "can'?t (stand|get up)", "went limp", "(is|'s|are|be) dying\\b(?! to)"]
+    patterns: ["collapsed", "unresponsive", "won'?t wake", "passed out", "(can'?t|won'?t|isn'?t able to|unable to) (stand|get up)", "went limp", "(is|'s|are|be) dying\\b(?! to)"]
   - id: "seizure"
-    patterns: ["seizure", "seizing", "convulsing", "fitting"]
+    patterns: ["seizure", "seizing", "convulsing", "fitting", "(had|having|has|have) (a )?fits?\\b", "paddling", "(shaking|twitching|jerking|trembling) all over"]
   - id: "trauma"
     patterns:
       - "hit by a car"
@@ -301,13 +306,45 @@ red_flags:
       - "fell (off|from|out of) (a |the |our |my )?(balcony|window|deck|roof|tree|ledge|second|third|upstairs|high)"
       - "high.?rise"
       - "attacked by (a |the |another |some )?(dog|coyote|fox|hawk|owl|raccoon|cat|animal)"
+      - "(dog|coyote|fox|raccoon)'?s? (got|bit|grabbed|mauled|attacked) (him|her|it|them|my|our)"
+      - "bitten by (a |the |another |some )?(dog|coyote|fox|raccoon)"
+      - "puncture wounds?"
+      - "hot car"
+      - "heat ?stroke"
+      - "overheat(ed|ing)"
   - id: "bleeding"
-    patterns: ["won'?t stop bleeding", "bleeding (a lot|heavily|badly)", "lots of blood"]
+    patterns:
+      - "won'?t stop bleeding"
+      - "bleeding\\b.{0,30}\\b(won'?t|doesn'?t|isn'?t going to) stop"
+      - "keeps bleeding"
+      - "bleeding (a lot|heavily|badly|for (a while|\\w+ (minutes|hours)))"
+      - "lots of blood"
+      - "blood (keeps|is|won'?t stop) (dripping|pouring|gushing|coming out|everywhere)"
+  - id: "gi_blood"
+    patterns:
+      # Blood in vomit or stool, or vomiting many times: emergencies in the triage list.
+      - "(threw|throwing|thrown|throws|throw) up blood"
+      - "(vomit\\w*|puk\\w*|threw up|throwing up|thrown up|throws up)\\b.{0,30}\\bblood"
+      - "blood\\b.{0,15}\\b(in|on) (his|her|its|their|the) (vomit|puke|throw.?up|stool|poop|diarrh\\w*|feces)"
+      - "bloody (vomit|puke|stool|poop|diarrh\\w*)"
+      - "(vomit\\w*|threw up|thrown up|throwing up|puked)\\b.{0,20}\\b(\\d{2}|[5-9]|five|six|seven|eight|nine|ten|a dozen|so many|many|a lot of|lots of) times"
+      - "(won'?t|can'?t) stop (vomiting|throwing up|puking)"
+      - "(vomiting|throwing up|puking) (all day|all night|non.?stop|constantly)"
+  - id: "birth"
+    patterns:
+      - "(hard time|trouble|struggling|problems?|difficulty) (giving birth|delivering|having (her |the )?kittens)"
+      - "pushing\\b.{0,40}\\b(nothing|no kittens?)"
+      - "kitten (is )?stuck"
   - id: "urinary_block"
     patterns:
       - "(can'?t|cannot|isn'?t able to|unable to) (pee|urinate)"
       - "(has|is)n'?t (been able to |been )?(pee|peed|peeing|urinat\\w*)\\b(?! (outside|on the|in the (house|bed)))"
-      - "(only|just) (a )?(few|couple( of)?|tiny|little) drops"
+      - "(only|just) (a )?((few|couple( of)?|tiny|little) )?drops"
+      - "(not|isn'?t|is not|hasn'?t been|won'?t|can'?t) (really )?(pee|peeing|urinating)( much| at all| anything)?\\b(?! (outside|on the|in the (house|bed)|fine|normally|ok|okay))"
+      - "(don'?t|can'?t|didn'?t) see anything coming out"
+      - "squatting\\b.{0,40}\\b(nothing|no pee|no urine|crying)"
+      - "trying to (pee|go|urinate)\\b.{0,25}\\b(nothing|can'?t|won'?t|no pee|no urine)"
+      - "crying (in|at|from) the (litter ?box|box)"
       - "straining\\b.{0,25}\\b(litter ?box|box|pee|urin\\w*|crying|cries)"
       - "no urine"
       - "(in and out of|keeps going (in|to|back to)) the litter ?box"
@@ -325,7 +362,7 @@ red_flags:
       - "(ate|eaten|eat|got into|swallowed|chewed( up)?|licked)\\b.{0,40}\\b(chocolate|grapes?|raisins?|xylitol|sugar.?free gum|rat poison|mouse poison|antifreeze|lil(y|ies)|ibuprofen|advil|motrin|aspirin|tylenol|acetaminophen|aleve|naproxen|adderall|marijuana|edibles?|essential oils?)"
       # Pills or medicine that weren't the cat's own dose ("she won't eat her pills" is not a toxin call).
       - "(ate|eaten|got into|swallowed|chewed( up)?)\\b.{0,30}\\b(my|our|someone'?s|human|people|a bottle of|the bottle of|too many|extra|a double|double)\\b.{0,15}\\b(pills?|medications?|medicine|meds|tablets?)"
-      - "(dog|canine)'?s? (flea|tick)"
+      - "(dog|canine)'?s? (flea|tick|frontline|advantage|k9|seresto)"
       - "(flea|tick) \\w+ for dogs"
       - "advantix|vectra 3d"
       - "permethrin"

@@ -126,7 +126,9 @@ Rules the script gives Ava as non-negotiable (quoted):
 
 So Ava **won't** quote prices (none are in its information), discuss test results, change or advise on medication, or tell callers when an appointment is. Callers with language difficulties get short, simple sentences, then a transfer (open) or a message.
 
-**Built-in safety net:** besides Ava's own judgement, a fixed list of emergency phrases (for example "can't breathe", "collapsed", "seizure", "hit by a car", "can't pee", "ate … lily", "dog flea", "swallowed string") is checked on every sentence the caller says, including during voicemail-style messages. A match triggers the emergency response immediately, in fixed words. Everything not on that list depends on Ava's judgement using the triage lists. **The script marks this phrase list "VET SIGN-OFF NEEDED".**
+**Built-in safety net:** besides Ava's own judgement, a fixed list of emergency phrases (for example "can't breathe", "collapsed", "seizure", "hit by a car", "not peeing", "threw up blood", "ate … lily", "dog flea", "swallowed string") is checked on every sentence the caller says, including during voicemail-style messages. A match triggers the emergency response immediately, in fixed words. Mentions of the past in the same part of a sentence ("he had a seizure two years ago") don't count. **The script marks this phrase list "VET SIGN-OFF NEEDED".**
+
+**Optional second check (if the clinic turns it on):** every sentence the caller says can also be scored by a separate decision model (Cloudflare's Clef) against the emergency list in section 4. It answers in about a fifth of a second, usually before Ava starts replying. If it judges the call an emergency, Ava's reply is replaced by the same emergency response. In a 58-sentence test it caught 23 of 25 emergencies with no false alarms. Anything neither check catches depends on Ava's judgement using the triage lists.
 
 If Ava's service fails or declines a request, fixed lines take over: transfer while open; at lunch or while closed, the emergency hospital number plus a voicemail-style message.
 
@@ -154,7 +156,7 @@ flowchart TD
     B -- No --> G2[General greeting, then ask phone number or last name and cat's name]
     G1 --> T[Ask reason for call]
     G2 --> T
-    T --> RF{Emergency phrase heard at any point?}
+    T --> RF{Emergency phrase or emergency check, at any point?}
     RF -- Yes --> EM
     RF -- No --> S{Type of call}
     S --> P[Cat died / end of life]
@@ -214,7 +216,7 @@ flowchart TD
 
 ### Items that look clinically risky
 
-1. **Emergencies described in unexpected words rely on Ava's judgement alone.** In a test of the fixed phrase list, these did **not** trigger the immediate emergency response: "he's not peeing", "he keeps trying to pee but nothing", "he's crying in the litter box", "she threw up blood", "she's been vomiting all day", "she's in labor and a kitten is stuck", "she's bleeding from her paw and it won't stop", "he isn't breathing right", "she licked the dog's Frontline", "she had a fit", "he fell off the counter". Ava may still treat these as emergencies from the triage list, but it isn't guaranteed. The blocked male cat ("not peeing") is the most serious gap.
+1. **Emergencies described in unexpected words.** An earlier version of the fixed phrase list missed "he's not peeing", "he keeps trying to pee but nothing", "he's crying in the litter box", "she threw up blood", "she's been vomiting all day", "she's in labor and a kitten is stuck", "she's bleeding from her paw and it won't stop", "he isn't breathing right", "she licked the dog's Frontline" and "she had a fit". All of these now match. "He fell off the counter" is deliberately not on the list (a short fall); please say if it should be. Wordings nobody thought of can still slip past the list, which is what the optional second check is for. Please review the broadened list.
 2. **Difficult birth, heat stroke and bloody vomiting** are on the emergency triage list but have no fixed phrase at all.
 3. **Speech recognition errors**: if the caller's words are misheard, both the phrase list and Ava can miss them.
 4. **Reassurance by tone**: Ava is told to be "warm and calm" and never to say a pet is fine, but a softened reply ("that sounds mild") is possible and could delay care.
