@@ -23,6 +23,16 @@ Work happens on the `development` branch; `main` stays as it is.
 `relay/.env`, `relay/.env.bak`, `extension.pem` (extension signing key), `extension.crx`, `__pycache__/`.
 `.gitignore` gets `extension.pem`, `*.crx` and `relay/certs/` entries before anything is copied.
 
+## Decision: portal page first, extension only for the ezyVet period
+
+The clinic is moving to NectarVet; front desk is a mix of Chromeboxes and Windows PCs.
+The long-term call pop is a page in the portal (`/callpop`) that gets calls over the
+same WebSocket feed and raises desktop notifications (Notifications API, HTTPS required);
+clicking a notification opens the client's NectarVet record. No install on either platform.
+The Chrome extension is carried over only while staff still search in ezyVet, and is
+retired after the NectarVet cutover. Both read the same relay, so its message format
+stays compatible with the current extension.
+
 ## Later: things the two halves can do together
 
 - When the voice agent transfers a call to staff, push its summary (pet, reason, urgency) to the call-pop popup with the caller.
@@ -32,5 +42,6 @@ Work happens on the `development` branch; `main` stays as it is.
 
 1. Port the relay into `src/vetagent/callpop/` using the shared NectarVet client, with tests.
 2. Add settings, CLI command and compose service; check it in Docker.
-3. Copy the extension and docs.
-4. Live check against the UCM with event dumping on.
+3. Add the portal call-pop page with notifications.
+4. Copy the extension (ezyVet period only) and docs.
+5. Live check against the UCM with event dumping on.
