@@ -40,10 +40,16 @@ class CallPop:
         if cp.ami_host:
             self.ami = AmiClient(cp.ami_host, cp.ami_port, cp.ami_username, cp.ami_secret, self.on_event)
         self._task: asyncio.Task | None = None
+        self.listeners: list = []  # other users of the same AMI events (staff-call grouping)
 
     def on_event(self, event: dict) -> None:
         if self.settings.log_events:
             log.debug("AMI event: %s", event)
+        for listener in self.listeners:
+            try:
+                listener(event)
+            except Exception:
+                log.exception("AMI listener failed on %s", event.get("Event"))
         for call in self.matcher.match(event):
             self.hub.incoming(call)
 

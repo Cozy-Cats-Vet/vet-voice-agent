@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Staff call {{ call.started.strftime("%b %-d %-I:%M %p") }}{% endblock %}
+{% block body %}
+<p><a href="/">← All calls</a></p>
+<h1>{{ call.caller_number | phone }}{% if call.client_name %} · {{ call.client_name }}{% endif %}</h1>
+<p class="meta">{{ call.started.strftime("%A, %B %-d, %Y at %-I:%M %p") }}{% if call.duration %} · {{ call.duration }}{% endif %}
+  · {{ "Outgoing call by staff" if call.direction == "outbound" else "Answered by staff" }}{% if call.extensions %} (ext. {{ call.extensions | join(", ") }}){% endif %}
+  {% if call.data %} · <span class="badge {{ call.urgency }}">{{ call.urgency.replace("_", " ") }}</span>{% endif %}</p>
+{% if call.agent_call %}<p class="sub">Transferred from the AI agent: <a href="{{ call.agent_call.url }}">see what the caller told the agent first</a>.</p>{% endif %}
+
+<section class="card">
+  <h2>Summary <span class="sub">(written by Claude from the transcript; check before acting on it)</span></h2>
+  {% if call.data %}
+  <p>{{ call.data.summary }}</p>
+  {% if call.data.reason %}<p class="sub">Reason: {{ call.data.reason }}</p>{% endif %}
+  {% if call.data.outcome_detail %}<p class="sub">Outcome: {{ call.data.outcome_detail }}</p>{% endif %}
+  {% if call.pets_discussed %}<p class="sub">Cats discussed: {{ call.pets_discussed | join(", ") }}</p>{% endif %}
+  {% if call.data.follow_up_needed %}<p class="warn-text"><strong>Follow-up:</strong> {{ call.data.follow_up or "needed" }}</p>{% endif %}
+  {% if call.red_flags %}<p class="danger-text">Emergency words heard: {{ call.red_flags | join(", ") }}</p>{% endif %}
+  {% elif call.status == "pending" %}<p class="sub">Still transcribing. Reload in a minute.</p>
+  {% elif call.status == "failed" %}<p class="sub">This call could not be transcribed. See the <a href="/staff/pending">queue</a>.</p>
+  {% else %}<p class="sub">The summary is being written.{% if summary_error %} Last try failed: {{ summary_error }}{% endif %}</p>
+  {% endif %}
+</section>
+
+{% for item in legs %}{% set leg = item.leg %}
+<section class="card">
+  <h2>{% if legs | length > 1 %}Leg {{ loop.index }}: {% endif %}{{ {"inbound": "Incoming", "outbound": "Outgoing", "internal_transfer": "Transferred inside the clinic"}.get(leg.call_direction, "Recording") }}
+    {% if leg.extension %}<span class="sub">ext. {{ leg.extension }}</span>{% endif %}</h2>
+  <audio controls preload="none" src="/staff/jobs/{{ leg.id }}/audio"></audio>
+  {% if leg.state == "done" %}
+  <p class="sub">Transcript by {{ {"deepgram": "Deepgram", "faster-whisper": "Whisper (old call-log)"}.get(leg.transcript_engine, leg.transcript_engine) }}{% if leg.transcript_model %} ({{ leg.transcript_model }}){% endif %}. Speaker names are automatic and can be wrong.</p>
+  {% if item.lines %}
+  <div class="transcript">
+    {% for line in item.lines %}
+    <div class="line"><span class="at">{{ line.at }}</span><span class="who">{{ line.speaker }}</span><span class="text">{{ line.text }}</span></div>
+    {% endfor %}
+  </div>
+  {% else %}<p class="sub">Nothing was said.</p>{% endif %}
+  {% elif leg.state == "skipped" %}<p class="sub">Not transcribed: {{ leg.last_error }}</p>
+  {% elif leg.state == "failed" %}<p class="danger-text">Transcription failed: {{ leg.last_error }}</p>
+  {% else %}<p class="sub">Waiting to be transcribed ({{ leg.state }}).</p>{% endif %}
+  <p class="sub">{{ leg.source_filename }}</p>
+</section>
+{% endfor %}
+{% endblock %}

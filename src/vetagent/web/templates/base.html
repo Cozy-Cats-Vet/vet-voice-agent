@@ -14,7 +14,7 @@
   <nav>
     <a href="/messages" class="{% if request.url.path.startswith('/messages') %}on{% endif %}">Messages
       {% if unread %}<span class="count-badge {% if urgent_unread %}urgent{% endif %}" title="{{ unread }} unread{% if urgent_unread %}, {{ urgent_unread }} urgent{% endif %}">{{ unread }}</span>{% endif %}</a>
-    <a href="/" class="{% if request.url.path == '/' or request.url.path.startswith('/calls') %}on{% endif %}">Calls</a>
+    <a href="/" class="{% if request.url.path == '/' or request.url.path.startswith('/calls') or request.url.path.startswith('/staff') %}on{% endif %}">Calls</a>
     {% if callpop %}<a href="/callpop" class="{% if request.url.path.startswith('/callpop') %}on{% endif %}">Call pop</a>{% endif %}
     {% if script_editor %}<a href="/admin/script" class="{% if request.url.path.startswith('/admin') %}on{% endif %}">Script</a>{% endif %}
   </nav>

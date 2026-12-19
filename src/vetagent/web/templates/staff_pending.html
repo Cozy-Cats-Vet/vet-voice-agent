@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Staff-call queue{% endblock %}
+{% block body %}
+<p><a href="/">← All calls</a></p>
+<h1>Staff-call transcription queue</h1>
+<p class="meta">
+  Being recorded: {{ counts.counts.get("detected", 0) }} ·
+  Waiting: {{ counts.counts.get("stable", 0) }} ·
+  Transcribing: {{ counts.counts.get("transcribing", 0) }} ·
+  Failed: {{ counts.counts.get("failed", 0) }} ·
+  Summaries waiting: {{ counts.summaries }}
+  {% if counts.queued_seconds %} · {{ (counts.queued_seconds / 60) | round | int }} min of audio queued{% endif %}</p>
+<p class="sub">Phone-system connection (for joining transferred calls): {{ "receiving events" if status.ami_events else "no events yet" }}.
+  {% if status.last_error %}Last problem: {{ status.last_error }}{% endif %}</p>
+{% if not jobs %}
+<p class="empty">Nothing waiting. Every recording has been transcribed.</p>
+{% else %}
+<table class="calls">
+  <thead><tr><th>Call time</th><th>Recording</th><th>State</th><th></th></tr></thead>
+  <tbody>
+  {% for j in jobs %}
+  <tr>
+    <td class="when">{{ local(j.call_started_at or j.first_seen_at) }}</td>
+    <td>{{ j.source_filename }}<br><span class="sub">{{ {0: "requested", 1: "this month", 2: "older month"}.get(j.priority, "") }}</span></td>
+    <td>{{ {"detected": "still being recorded", "stable": "waiting", "transcribing": "transcribing", "failed": "failed"}.get(j.state, j.state) }}
+      {% if j.state == "failed" %}<br><span class="sub">{{ j.last_error }} (tries: {{ j.attempt_count }})</span>{% endif %}</td>
+    <td>{% if j.state in ("failed", "transcribing") %}
+      <form method="post" action="/staff/jobs/{{ j.id }}/requeue"><button type="submit" class="secondary">Try again</button></form>
+    {% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

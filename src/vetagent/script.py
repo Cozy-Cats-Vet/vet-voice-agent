@@ -367,6 +367,22 @@ class Booking(BaseModel):
         return next((t for t in self.types if t.key == key), None)
 
 
+DEFAULT_STAFF_SUMMARY = (
+    "You read transcripts of phone calls between a cat clinic's staff and callers, and write the note a "
+    "colleague would want to read later. Say who called and about which cat, why, and what was agreed or done. "
+    "Use only what the transcript says; never guess names, doses or dates. Speaker labels are automatic and "
+    "may be wrong, so work out who is staff and who is the caller from what they say."
+)
+
+
+class StaffCalls(BaseModel):
+    """How Claude summarizes recorded staff calls (portal: Calls, 'Answered by staff')."""
+
+    summary_instructions: str = DEFAULT_STAFF_SUMMARY
+    # Extra things to look for in every call, one per line, e.g. "Note any mention of a deposit."
+    also_note: list[str] = Field(default_factory=list)
+
+
 class Script(BaseModel):
     clinic: Clinic
     greeting: Greeting
@@ -384,6 +400,7 @@ class Script(BaseModel):
     new_clients: NewClients = Field(default_factory=NewClients)
     messages: Messages = Field(default_factory=Messages)
     call_limits: CallLimits = Field(default_factory=CallLimits)
+    staff_calls: StaffCalls = Field(default_factory=StaffCalls)
     decision_rules: list[str] = Field(default_factory=list)
     phrases: list[Phrase] = Field(default_factory=list)
     examples: list[Example] = Field(default_factory=list)

@@ -91,6 +91,26 @@ callpop:
   log_events: false                  # with -v, log every AMI event to check field names against the UCM
   test_button: false                 # a "Test pop" button that fakes a call
 
+calllog:
+  # Staff calls (the old call-log project): every recording the UCM writes to the NAS is transcribed by
+  # Deepgram (batch) and summarized by Claude, and shows in the portal's Calls list beside the agent's calls.
+  # Runs inside `python -m vetagent web` (the portal service in docker-compose.yml). See docs/calllog.md.
+  # Sends staff-call audio to Deepgram (training opt-out, card numbers masked) and transcripts to Claude.
+  enabled: false
+  recordings_dir: "/mnt/recordings"  # the NAS share inside the container (read-only); one folder per month
+  month_dir_format: "%Y-%m"
+  db: "data/calllog/calllog.sqlite"
+  backfill_months: 3                 # this month and the 2 before it; older months are never sent
+  agent_extensions: []               # the AI agent's extension(s): its own recordings aren't transcribed twice
+  multichannel: false                # true if the UCM records caller and staff on separate stereo channels
+  redact: ["pci"]                    # mask card numbers in transcripts
+  keyterms: []                       # extra words for Deepgram (stt.keyterms are added)
+  parallel: 2                        # recordings sent to Deepgram at once
+  summary_model: "claude-sonnet-5-5" # or "claude-haiku-5-5" (much cheaper; compare on real calls first)
+  summary_effort: "low"
+  # Joining the legs of a transferred call uses the AMI login in callpop (ami_host, ami_username, ami_secret),
+  # even if the call-pop page itself is off.
+
 alerts:
   # Google Chat alerts, with a separate route for office hours and for after hours (by when the call
   # started, using the clinic hours in script.yaml). Each route posts to its own space: in the space,
