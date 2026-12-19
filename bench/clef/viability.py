@@ -131,6 +131,10 @@ def concurrent_calls(cases: list[dict], n_calls: int) -> dict:
 def main() -> None:
     if os.environ.get("REQUIRE_CLOUDFLARE") == "1" and not bench.cloudflare():
         sys.exit("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (in .env next to docker-compose.yml, or on the command line).")
+    acct = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+    if bench.cloudflare() and not __import__("re").fullmatch(r"[0-9a-f]{32}", acct.strip()):
+        sys.exit("CLOUDFLARE_ACCOUNT_ID should be the 32-character hex Account ID (dashboard: AI > Workers AI > "
+                 "Use REST API, or the right side of any zone's Overview page), not an email or account name.")
     OUT.mkdir(parents=True, exist_ok=True)
     cases = bench.load_cases()
     report: dict = {"host": host_info()}
