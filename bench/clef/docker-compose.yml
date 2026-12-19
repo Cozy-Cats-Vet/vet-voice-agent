@@ -90,8 +90,12 @@ services:
       CONCURRENT_CALLS: ${CONCURRENT_CALLS:-3}
       # A single decision slower than this many times MAX_P95_MS stops the test early with the timing. FULL=1 runs it all.
       FULL: ${FULL:-0}
+    # The code is mounted, not only baked in, so a git pull takes effect without rebuilding the image.
     volumes:
       - ./results:/results
+      - ./:/app/bench/clef:ro
+      - ../../src/vetagent:/app/src/vetagent:ro
+      - ../../config/script.yaml:/app/config/script.yaml:ro
 
 volumes:
   clef-models:
