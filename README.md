@@ -264,6 +264,87 @@ re-reads the script for every call.
   needs write access to the config folder (the agent itself only reads it).
 - `python -m vetagent check-script` runs the same checks from the command line.
 
+## Staff calls (call summaries)
+
+Every call the UCM records, including the ones staff answer or make, is transcribed by Deepgram's batch API and
+summarized by Claude, and shows up in the portal's Calls list. It runs inside the `portal` service and is off until
+`calllog.enabled` is true. This replaces the separate call-log container. More detail: [docs/calllog.md](docs/calllog.md).
+
+### Setting it up
+
+1. **Mount the recordings.** Mount the UCM's recordings share on the server (CIFS/NFS, as call-log had it, e.g.
+   `/mnt/PBX_Recordings_000B82F23C66`) and set `RECORDINGS_HOST_PATH` in `.env` to that folder. The `portal` service
+   mounts it read-only at `/mnt/recordings`; nothing ever changes or deletes a recording.
+2. **Keys.** Staff calls use the agent's own `DEEPGRAM_API_KEY` and `ANTHROPIC_API_KEY` from `.env`.
+3. **Settings.** In `settings.yaml`, copy the `calllog:` block from `settings.example.yaml` and set:
+   - `enabled: true`
+   - `agent_extensions`: the AI agent's extension, so its calls (which it already transcribes) aren't sent twice.
+     Not 6400, the front desk ring group.
+   - `multichannel: false`: the clinic's UCM records mono 8 kHz WAV, so Deepgram tells the speakers apart itself.
+     Check one file with `ffprobe` if the UCM settings change.
+   - `backfill_months` (default 3): how many months of past recordings to transcribe at first start. Each one costs
+     Deepgram and Claude time, so keep it small, and import the old transcripts first (below).
+   - `summary_model` (default `claude-sonnet-5-5`; `claude-haiku-5-5` is much cheaper, compare on real calls).
+4. **Grouping transfers (optional).** Fill in `callpop.ami_host`, `ami_username` and `AMI_SECRET` (an AMI user with
+   `read = call,cdr`, no write). The recordings of one transferred call are then summarized together. This works
+   even if the call-pop page itself is off.
+5. **What Claude writes.** `staff_calls` in `script.yaml` (also on the Script page) holds the summary instructions
+   and `also_note`, extra things to look for in every call.
+6. **Import the old call-log transcripts** if call-log has been running (next section). Do this before the first
+   start with `enabled: true`.
+7. **Start it.** `docker compose up -d --build portal`, then watch `/staff/pending` (linked from the Calls page) fill
+   and empty. `python -m vetagent calllog status` shows the same from the command line.
+8. **Lock the portal down.** It now shows whole staff conversations and their audio: set `web.allowed_hosts` and a
+   sign-in at the reverse proxy, at least for `/staff` (see Access, above).
+
+Privacy: audio goes to Deepgram with `mip_opt_out=true` (not used for training) and `redact=pci` (card numbers
+masked); only the transcript text goes to Claude. `keep_call_records_days` also clears staff-call transcripts and
+summaries, and recordings already older than that are never sent.
+
+### Importing the old call-log transcripts
+
+This copies call-log's finished Whisper transcripts (with their call grouping) so they stay searchable in the
+portal. Unfinished or failed ones are left for the new backfill to pick up if they're inside `backfill_months`.
+Run it once, **before** starting the portal with `calllog.enabled: true`; otherwise the backfill sends those months
+to Deepgram first, and the import then skips them as already there.
+
+```bash
+(cd ~/phones/call-log && docker compose stop transcriber)   # stop call-log first (its service is "transcriber")
+# copy call-log's database and transcript files out of its Docker volume
+docker run --rm -v call-log_transcriber-data:/old -v "$PWD/data/old-calllog:/out" alpine cp -r /old/. /out/
+# import them into the portal's staff-call database
+docker compose run --rm -v "$PWD/data/old-calllog:/old:ro" portal \
+  calllog import /old/db/transcripts.db --transcripts /old/transcripts
+```
+
+It prints how many calls were imported, already there, or had no transcript. Imported calls keep their Whisper text
+and show "(no summary)"; add `--summarize` to have Claude summarize every one of them (this costs a Claude request per
+call). Running it again is safe: calls already imported are skipped. The defaults assume call-log's own paths
+(`/mnt/nas/recordings` for the NAS, `/data/transcripts` for the text files); `--old-recordings` and
+`--old-transcripts` change them.
+
+### Day to day
+
+- `/staff/pending` lists recordings waiting, being transcribed or failed. A failure is retried automatically
+  (`max_attempts`, `retry_after_s`), then waits for **Try again** there or `python -m vetagent calllog requeue <id>`.
+- Until the new pipeline has matched call-log for a week, both can run side by side: both only read the NAS. Give the
+  portal its own AMI user, and move call-log off port 8080 (`WEB_PORT` in call-log's `.env`) if both run on the same machine.
+
+## Call pop setup
+
+The Call pop page is off until `callpop.enabled` is true. Short version (details and front-desk setup in
+[docs/callpop.md](docs/callpop.md)):
+
+1. On the UCM, add an AMI user for the portal with `read = call,cdr` and no write permissions, and put its password
+   in `.env` as `AMI_SECRET`.
+2. In `settings.yaml`, fill in `callpop`: `enabled: true`, `ami_host`, `ami_username`, and `watch_trunks` (every
+   inbound call on those trunks, once per call; usually what you want) and/or `watch_extension`.
+3. Set `record_url` to a NectarVet client address with the client's id replaced by `{client_id}`.
+4. Serve the portal over **https** through the proxy (browsers only allow desktop notifications there), open
+   `/callpop` on each front-desk computer and press **Turn on desktop notifications**.
+5. To check the AMI field names against the UCM, set `log_events: true`, run with `-v`, place a test call, then turn
+   it off. `test_button: true` adds a **Test pop** button that fakes a call.
+
 ## Messages (voicemail replacement)
 
 Messages take the place of the clinic's voicemail box. Set them up in the `messages:` section of
