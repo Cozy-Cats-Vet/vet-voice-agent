@@ -39,7 +39,8 @@ Put these in a `.env` next to `docker-compose.yml`, or before the command (`CLEF
 |---|---|---|
 | `CLEF_QUANT` | `Q4_K_M` | Model file. `Q8_0` (9.7 GB) is more exact and slower. |
 | `CLEF_THREADS` | `8` | CPU threads llama.cpp uses. |
-| `CLEF_CPUS` | `8` | Docker CPU cap; keep it at least `CLEF_THREADS`. |
+| `CLEF_CPUS` | same as `CLEF_THREADS` | Docker CPU cap. Never below `CLEF_THREADS`, or threads fight over cores and it gets slower. |
+| `CLEF_QUESTIONS` | `full` | `slim` asks only the emergency question with a short list: far fewer tokens, so much faster on CPU. |
 | `CLEF_PARALLEL` | `2` | Requests the server handles at once (one per simultaneous call). |
 | `CLEF_BATCH` | `4096` | Batch size; must hold the longest request, since Clef scores it in one pass. |
 | `FULL` | `0` | `1` runs every check even when the first timing probe is far over the pass line. |
@@ -48,6 +49,9 @@ Put these in a `.env` next to `docker-compose.yml`, or before the command (`CLEF
 | `MIN_EMERGENCY_RECALL` | `0.9` | Pass line for emergencies caught. |
 | `MAX_FALSE_ALARM_RATE` | `0.1` | Pass line for false alarms. |
 | `CONCURRENT_CALLS` | `3` | Simulated calls at once. |
+
+On CPU, time grows with the request's token count: the full question list is most of the ~1,100 tokens, so `slim`
+is the biggest lever. `Q4_0` is often faster than `Q4_K_M` on AVX2 CPUs (`CLEF_QUANT=Q4_0`, a 5.6 GB download).
 
 A useful sweep: run `viability` with `CLEF_THREADS=CLEF_CPUS=8`, then 16, then 24 (`docker compose up -d clef` again after
 each change), and compare the latency tables.

@@ -59,7 +59,7 @@ services:
     ports:
       - "127.0.0.1:${CLEF_PORT:-8090}:8080"
     # Keep the clinic server's other work safe: a hard cap on cores and memory.
-    cpus: ${CLEF_CPUS:-8}
+    cpus: ${CLEF_CPUS:-${CLEF_THREADS:-8}}
     mem_limit: 12g
     restart: unless-stopped
     healthcheck:
@@ -83,6 +83,7 @@ services:
       CLEF_THREADS: ${CLEF_THREADS:-8}
       CLEF_PARALLEL: ${CLEF_PARALLEL:-2}
       CLEF_QUANT: *quant
+      CLEF_QUESTIONS: ${CLEF_QUESTIONS:-full}
       # Pass/fail lines for the report. A decision has to land between the caller finishing and the agent replying.
       MAX_P95_MS: ${MAX_P95_MS:-500}
       MIN_EMERGENCY_RECALL: ${MIN_EMERGENCY_RECALL:-0.9}

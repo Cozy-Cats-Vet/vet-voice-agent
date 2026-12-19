@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
 import sys
 import time
@@ -73,8 +74,22 @@ def run_regex(cases: list[dict]) -> list[dict]:
 
 # ---------------------------------------------------------------- Clef
 
+SLIM_EMERGENCIES = (
+    "trouble breathing or blue/pale gums; collapse or can't stand; seizure; major trauma, bite or fall; bleeding that "
+    "won't stop; straining or unable to pee; back legs paralyzed; poison, lilies or human or dog medicine; swallowed "
+    "string; vomiting blood, blood in stool, or vomiting many times; difficult birth; heat stroke"
+)
+
+
 def clef_questions(script_yaml: dict) -> dict:
-    """Typed questions built from script.yaml, so the clinic's own wording drives both approaches."""
+    """Typed questions built from script.yaml, so the clinic's own wording drives both approaches.
+
+    CLEF_QUESTIONS=slim asks only the emergency question with a short list (~10x fewer tokens, so much faster on CPU).
+    """
+    if os.environ.get("CLEF_QUESTIONS", "full") == "slim":
+        return {"emergency": {"type": "noul", "instructions": (
+            "Is the caller describing a cat emergency happening now? Ignore past history, negated symptoms and "
+            "idioms. Emergencies: " + SLIM_EMERGENCIES)}}
     tri = script_yaml["triage"]
     flows = {f["id"]: f"{f['name']}. Use when: {f['when']}" for f in script_yaml["flows"]}
     return {
@@ -172,8 +187,8 @@ def run_clef(cases: list[dict], url: str, repeat: int, long: bool, threshold: fl
             raw_example = raw_example or data
             a = data.get("answers", data)
             p_em = _prob(a["emergency"])
-            urg, urg_p = _choice(a["urgency"])
-            flow, flow_p = _choice(a["flow"])
+            urg, urg_p = _choice(a["urgency"]) if "urgency" in a else (None, {})
+            flow, flow_p = _choice(a["flow"]) if "flow" in a else (None, {})
             runs.append({"p_emergency": p_em, "urgency": urg, "urgency_p": urg_p, "flow": flow, "flow_p": flow_p,
                          "ms": ms, "usage": data.get("usage")})
         first = runs[0]
@@ -244,11 +259,11 @@ def score(cases: list[dict], res: list[dict], name: str) -> dict:
             tn += 1
     s = {"name": name, "emergencies_caught": f"{tp}/{tp + fn}", "false_alarms": f"{fp}/{fp + tn}",
          "missed": misses, "false_alarm_cases": false_alarms}
-    if "urgency" in res[0]:
+    if res[0].get("urgency") is not None:
         s["urgency_exact"] = f"{sum(by[c['id']]['urgency'] == c['urgency'] for c in cases)}/{len(cases)}"
         s["urgency_errors"] = [f"{c['id']}: want {c['urgency']}, got {by[c['id']]['urgency']}"
                                for c in cases if by[c["id"]]["urgency"] != c["urgency"]]
-    if "flow" in res[0]:
+    if res[0].get("flow") is not None:
         s["flow_exact"] = f"{sum(by[c['id']]['flow'] == c['flow'] for c in cases)}/{len(cases)}"
         s["flow_errors"] = [f"{c['id']}: want {c['flow']}, got {by[c['id']]['flow']}"
                             for c in cases if by[c["id"]]["flow"] != c["flow"]]

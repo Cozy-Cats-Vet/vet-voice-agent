@@ -230,10 +230,10 @@ def render(r: dict) -> str:
         "| | Caught | False alarms | Urgency exact | Flow exact | Same on repeat |",
         "|---|---|---|---|---|---|",
         f"| Red-flag phrases (today) | {rx['emergencies_caught']} | {rx['false_alarms']} | | | yes |",
-        f"| Clef-flash | {c['emergencies_caught']} | {c['false_alarms']} | {c.get('urgency_exact')} | "
-        f"{c.get('flow_exact')} | {c.get('deterministic_cases')} |",
-        f"| Clef-flash, late in a call | {cl['emergencies_caught']} | {cl['false_alarms']} | {cl.get('urgency_exact')} | "
-        f"{cl.get('flow_exact')} | |", "",
+        f"| Clef-flash | {c['emergencies_caught']} | {c['false_alarms']} | {c.get('urgency_exact', '-')} | "
+        f"{c.get('flow_exact', '-')} | {c.get('deterministic_cases')} |",
+        f"| Clef-flash, late in a call | {cl['emergencies_caught']} | {cl['false_alarms']} | {cl.get('urgency_exact', '-')} | "
+        f"{cl.get('flow_exact', '-')} | |", "",
         "Emergency threshold sweep (Clef-flash, short turn):", "",
         "| p(emergency) at least | Recall | False alarm rate |", "|---|---|---|",
         *[f"| {t['threshold']} | {t['recall']:.0%} | {t['false_alarm_rate']:.0%} |" for t in c["thresholds"]], "",
