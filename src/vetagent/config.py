@@ -39,6 +39,21 @@ class LlmSettings(BaseModel):
     request_timeout_s: float = 20
 
 
+class ClefSettings(BaseModel):
+    """Second emergency check on every caller line, with Clef-flash on Cloudflare Workers AI (clef.py)."""
+
+    enabled: bool = False
+    account_id: str = ""  # the 32-character Cloudflare Account ID
+    api_token: str = ""  # token with Account > Workers AI > Read and Edit
+    model: Literal["clef-flash", "clef"] = "clef-flash"
+    api_base: str = "https://api.cloudflare.com/client/v4"
+    threshold: float = 0.7  # p(emergency) at or above this counts as an emergency
+    use_urgency_choice: bool = True  # also count it when Clef's urgency choice is "emergency"
+    hold_reply_ms: int = 600  # hold Claude's first spoken sentence this long for the check
+    timeout_s: float = 3.0  # give up on a check after this; the phrase list and Claude still apply
+    context_lines: int = 6  # transcript lines sent (the current caller line and the ones before it)
+
+
 class SttSettings(BaseModel):
     provider: Literal["deepgram"] = "deepgram"
     api_key: str = ""
@@ -92,6 +107,73 @@ class WebSettings(BaseModel):
     recording_link: str = ""
 
 
+class CallPopSettings(BaseModel):
+    """Call pop in the portal (/callpop): watch the PBX's AMI for incoming calls and pop them up for the front desk."""
+
+    enabled: bool = False
+    ami_host: str = ""
+    ami_port: int = 5038
+    ami_username: str = ""
+    ami_secret: str = ""  # secret, from .env; the AMI user needs read = call,cdr and no write
+    # Which calls pop up: a DialBegin to this extension, and/or inbound calls on these trunks (one pop per call,
+    # ring groups included). Set at least one. Trunk names are the part of the channel before "-",
+    # e.g. "trunk_3" in "PJSIP/trunk_3-00000045".
+    watch_extension: str = ""
+    watch_trunks: list[str] = Field(default_factory=list)
+    # Link to a client's record in the practice system; {client_id} is filled in. Blank = no link.
+    record_url: str = ""
+    lookup: bool = True  # look callers up in the PIMS and show names and pets
+    lookup_timeout_s: float = 5
+    keep_recent: int = 10  # calls kept in memory for a page that opens later
+    log_events: bool = False  # log every AMI event at debug level, to check field names against the UCM
+    test_button: bool = False  # a "Test pop" button on the page that fakes a call (no phone needed)
+
+
+class CallLogSettings(BaseModel):
+    """Staff calls (the old call-log project): transcribe and summarize every recording the UCM writes to the NAS.
+
+    Runs inside `python -m vetagent web`. Recordings go to Deepgram (batch) and transcripts to Claude, so both
+    keys must be set (stt.api_key and ANTHROPIC_API_KEY). See docs/calllog.md.
+    """
+
+    enabled: bool = False
+    recordings_dir: str = "/mnt/recordings"  # the NAS share, mounted read-only; holds one folder per month
+    month_dir_format: str = "%Y-%m"  # month folder names, e.g. 2026-12
+    recording_glob: str = "**/*.wav"
+    # UCM recording names: auto-<unix time>-<party A>-<party B>.wav. A party A starting with "+" is an inbound
+    # caller; 2147483647 means no caller ID (an internal transfer leg); anything else is an outbound call.
+    filename_regex: str = r"^auto-(?P<timestamp>\d+)-(?P<party_a>[^-]+)-(?P<party_b>[^-]+)\.\w+$"
+    timestamp_format: str = "unix_epoch"  # or a strptime pattern read in the clinic's time zone
+    db: str = "data/calllog/calllog.sqlite"
+    # Finding finished recordings: a file counts as finished once its size hasn't changed for this many scans
+    scan_interval_s: float = 15
+    stable_scans: int = 4
+    min_age_s: float = 30  # and it is at least this old
+    stuck_after_s: float = 86400  # a file still growing after this long is marked failed
+    month_grace_hours: float = 24  # after a new month starts, keep watching last month's folder this long
+    backfill_months: int = 3  # this month plus the months before it, up to this many in all (1 = no backfill)
+    backfill_scan_interval_s: float = 1800
+    # Recordings on these extensions are the AI agent's own calls: it already keeps a transcript and summary
+    agent_extensions: list[str] = Field(default_factory=list)
+    min_seconds: float = 2  # shorter recordings (hang-ups) are skipped
+    # Transcription (Deepgram pre-recorded API)
+    deepgram_model: str = "nova-3"
+    language: str = "en-US"
+    multichannel: bool = False  # true if the UCM records caller and staff on separate stereo channels
+    redact: list[str] = Field(default_factory=lambda: ["pci"])  # card numbers read out on the phone are masked
+    keyterms: list[str] = Field(default_factory=list)  # extra words to listen for; stt.keyterms are added
+    request_timeout_s: float = 300
+    parallel: int = 2  # recordings sent to Deepgram at once
+    max_attempts: int = 3
+    retry_after_s: float = 300
+    # Summaries (Claude)
+    summary_model: str = "claude-sonnet-5-5"
+    summary_effort: Literal["low", "medium", "high"] = "low"
+    settle_s: float = 120  # wait this long after the last leg of a call is found before summarizing it
+    # Joining the legs of a transferred call (needs callpop.ami_host: the same AMI login is used)
+    group_window_s: float = 180
+
+
 class ChatAlertRoute(BaseModel):
     """Where alerts go during one part of the day, and which calls produce them."""
 
@@ -116,11 +198,14 @@ class AlertSettings(BaseModel):
 class Settings(BaseModel):
     sip: SipSettings | None = None
     llm: LlmSettings = Field(default_factory=LlmSettings)
+    clef: ClefSettings = Field(default_factory=ClefSettings)
     stt: SttSettings = Field(default_factory=SttSettings)
     tts: TtsSettings = Field(default_factory=TtsSettings)
     pims: PimsSettings = Field(default_factory=PimsSettings)
     web: WebSettings = Field(default_factory=WebSettings)
     alerts: AlertSettings = Field(default_factory=AlertSettings)
+    callpop: CallPopSettings = Field(default_factory=CallPopSettings)
+    calllog: CallLogSettings = Field(default_factory=CallLogSettings)
     script: str = "config/script.yaml"
     call_log_dir: str = "logs/calls"
     keep_call_records_days: int = 0  # 0 = keep forever; otherwise records and audio older than this are deleted

@@ -11,3 +11,20 @@ services:
       - ./config:/app/config:ro      # settings.yaml, script.yaml - edit and the next call picks up script changes
       - ./logs:/app/logs             # per-call JSON logs
     command: ["run"]                 # or ["sip-test"] for the no-cloud beep/echo/transfer check
+
+  # The staff portal (python -m vetagent web): calls list, messages, script editor, call pop, and the staff-call
+  # transcriber (calllog in settings.yaml). Put the clinic's reverse proxy in front of it; see README.
+  portal:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    network_mode: host               # reaches the UCM's AMI on the LAN; listens on web.host:web.port (127.0.0.1:8080)
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./config:/app/config         # read-write: the Script page saves script.yaml and its history here
+      - ./logs:/app/logs             # the agent's call logs (shared with the vetagent service)
+      - ./data:/app/data             # staff-call database (calllog.db)
+      # The UCM's recordings share, mounted on the host (CIFS/NFS). Read-only: nothing here ever changes it.
+      - ${RECORDINGS_HOST_PATH:-/mnt/recordings}:/mnt/recordings:ro
+    command: ["web"]

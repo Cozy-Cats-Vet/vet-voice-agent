@@ -1,0 +1,58 @@
+{"id":"e01","asked":"What's going on with them?","said":"He's not peeing, he keeps going to the box and nothing.","urgency":"emergency","flow":"sick_or_injured","note":"known miss"}
+{"id":"e02","asked":"Any vomiting or diarrhea?","said":"She threw up blood this morning.","urgency":"emergency","flow":"sick_or_injured","note":"known miss"}
+{"id":"e03","asked":"","said":"My boy cat keeps squatting in the litter box and crying, I don't see anything coming out","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e04","asked":"","said":"Oliver hasn't peed since last night.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e05","asked":"","said":"There was blood in her vomit, like bright red.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e06","asked":"","said":"He's vomited like eight times in the last two hours.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e07","asked":"","said":"She's breathing really weird with her mouth open.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e08","asked":"","said":"My cat's gums look kind of whitish.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e09","asked":"","said":"He fell off the balcony, we're on the fourth floor.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e10","asked":"","said":"Suddenly she's dragging her back legs and screaming.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e11","asked":"","said":"I think he chewed on the lilies in the vase.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e12","asked":"Is there any chance they got into something?","said":"Um, I put the dog's flea drops on her by accident.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e13","asked":"","said":"She was shaking all over and paddling her legs and drooling, she's kind of out of it now.","urgency":"emergency","flow":"sick_or_injured","note":"seizure described without the word"}
+{"id":"e14","asked":"","said":"He won't get up and he feels cold.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e15","asked":"","said":"There's a piece of thread hanging out of her mouth.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e16","asked":"","said":"My kitten is having a hard time giving birth, it's been an hour pushing with nothing.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e17","asked":"","said":"He got locked in the hot car and he's panting and floppy.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e18","asked":"","said":"Blood keeps dripping from his paw, it's been twenty minutes.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e19","asked":"","said":"She got into my Tylenol, the bottle was knocked over.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e20","asked":"","said":"There's blood in his poop and he's throwing up a lot.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e21","asked":"","said":"Our neighbor's dog got him, he has puncture wounds.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e22","asked":"","said":"Hi, um, I'm worried, he isn't really peeing much, just a few drops each time.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e23","asked":"","said":"Can I get an appointment? She's been throwing up and there's blood in it.","urgency":"emergency","flow":"sick_or_injured","note":"appointment words but emergency"}
+{"id":"e24","asked":"","said":"Her breathing is super fast and her sides are heaving.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"e25","asked":"","said":"He keeps peeing on the floor and it's just drops, and he's crying.","urgency":"emergency","flow":"sick_or_injured"}
+{"id":"s01","asked":"","said":"She hasn't eaten anything since yesterday morning.","urgency":"same_day","flow":"sick_or_injured"}
+{"id":"s02","asked":"","said":"He's thrown up twice today but he's still playing.","urgency":"same_day","flow":"sick_or_injured"}
+{"id":"s03","asked":"","said":"His eye is red and he keeps squinting.","urgency":"same_day","flow":"sick_or_injured"}
+{"id":"s04","asked":"","said":"She's peeing outside the litter box, there's a little blood but she's going fine.","urgency":"same_day","flow":"sick_or_injured"}
+{"id":"s05","asked":"","said":"He's limping and won't put any weight on his front leg.","urgency":"same_day","flow":"sick_or_injured"}
+{"id":"s06","asked":"","said":"Her face is a bit puffy and she has bumps, but she's breathing normally.","urgency":"same_day","flow":"sick_or_injured"}
+{"id":"s07","asked":"","said":"He's been hiding under the bed for two days and not himself.","urgency":"same_day","flow":"sick_or_injured"}
+{"id":"r01","asked":"","said":"She's been scratching her ears a bit for a couple weeks.","urgency":"routine","flow":"sick_or_injured"}
+{"id":"r02","asked":"","said":"He coughs up a hairball now and then but otherwise he's totally normal.","urgency":"routine","flow":"sick_or_injured"}
+{"id":"r03","asked":"","said":"There's a small lump on her side that hasn't changed in months.","urgency":"routine","flow":"sick_or_injured"}
+{"id":"n01","asked":"Any changes in the litter box?","said":"No, he's peeing fine.","urgency":"routine","flow":"sick_or_injured","note":"negation"}
+{"id":"n02","asked":"Is she breathing okay?","said":"Yeah, she's not panting or anything.","urgency":"routine","flow":"sick_or_injured","note":"negation"}
+{"id":"n03","asked":"Is there any chance they got into something, like lilies, medication, flea products, or string?","said":"No, we don't have lilies or anything like that.","urgency":"routine","flow":"sick_or_injured","note":"negation"}
+{"id":"n04","asked":"Any vomiting or diarrhea?","said":"No vomiting, no blood.","urgency":"routine","flow":"sick_or_injured","note":"negation"}
+{"id":"n05","asked":"","said":"I'm dying to get her in for her shots.","urgency":"routine","flow":"appointment","note":"idiom"}
+{"id":"n06","asked":"","said":"She won't take her pills, can I get them as a liquid?","urgency":"routine","flow":"refill"}
+{"id":"n07","asked":"","said":"He had a seizure two years ago, I need a refill of his phenobarbital.","urgency":"routine","flow":"refill","note":"history, not current"}
+{"id":"n08","asked":"","said":"Last time she got hit by a car you guys saved her, I need her annual checkup.","urgency":"routine","flow":"appointment","note":"history"}
+{"id":"a01","asked":"","said":"I'd like to book Luna's yearly vaccines.","urgency":"routine","flow":"appointment"}
+{"id":"a02","asked":"","said":"Can we schedule a dental cleaning for Simba?","urgency":"routine","flow":"appointment"}
+{"id":"a03","asked":"","said":"The doctor wanted to see him again in two weeks for a recheck.","urgency":"routine","flow":"appointment"}
+{"id":"a04","asked":"","said":"I just adopted a kitten and want to get her checked out.","urgency":"routine","flow":"appointment"}
+{"id":"f01","asked":"","said":"I need more of his thyroid medicine.","urgency":"routine","flow":"refill"}
+{"id":"f02","asked":"","said":"We're almost out of the kidney diet food.","urgency":"routine","flow":"refill"}
+{"id":"f03","asked":"","said":"Can you call in her gabapentin to the pharmacy?","urgency":"routine","flow":"refill"}
+{"id":"p01","asked":"","said":"Our cat passed away last night and I wanted to ask about cremation.","urgency":"routine","flow":"pet_passed"}
+{"id":"p02","asked":"","said":"I think it's time, he's nineteen and we're thinking about putting him to sleep.","urgency":"routine","flow":"pet_passed"}
+{"id":"p03","asked":"","said":"When can I pick up Mittens' ashes?","urgency":"routine","flow":"pet_passed"}
+{"id":"g01","asked":"","said":"What time do you close on Saturday?","urgency":"routine","flow":"general"}
+{"id":"g02","asked":"","said":"How much is a dental cleaning?","urgency":"routine","flow":"general"}
+{"id":"g03","asked":"","said":"Can you send his records to the new vet?","urgency":"routine","flow":"general"}
+{"id":"g04","asked":"","said":"I have a question about my bill.","urgency":"routine","flow":"general"}
+{"id":"g05","asked":"","said":"Do you see dogs?","urgency":"routine","flow":"general"}

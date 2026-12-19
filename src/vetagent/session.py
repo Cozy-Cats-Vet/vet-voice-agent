@@ -22,6 +22,7 @@ from typing import AsyncIterator, Protocol
 import anthropic
 
 from .alerts import GoogleChatAlerts
+from .clef import ClefChecker, ClefVerdict
 from .callerid import CallerId, caller_id_from_number, identity_changed
 from .config import Settings
 from .llm import ConversationEngine
@@ -85,6 +86,8 @@ class CallSession:
         self._record_caller_id("call start", self.caller_id)
         self.engine = ConversationEngine(llm_client, settings.llm, script, ToolExecutor(pims, self.state, script))
         self.detector = RedFlagDetector(script.red_flags)
+        self.clef = ClefChecker(settings.clef, script) if ClefChecker.usable(settings.clef) else None
+        self._clef_started = 0.0
         self.alerts = GoogleChatAlerts(settings.alerts, script, settings.web.public_url)
         self._utterances: asyncio.Queue[str | CallerId | KeyedEntry | VoiceMessageDone] = asyncio.Queue()  # words, identity, keys
         self._pending_note: str | None = None
@@ -181,6 +184,11 @@ class CallSession:
             log.exception("closing STT")
         if self._dictating:
             self._end_voice_message("caller hung up")
+        if self.clef:
+            try:
+                await self.clef.aclose()
+            except Exception:
+                log.exception("closing the Clef client")
         await self._write_records()
         self._finished.set()
 
@@ -362,7 +370,90 @@ class CallSession:
             await self._emergency(text)
             return
         note, self._pending_note = self._pending_note, None
-        await self._speak(self.engine.respond(text, note=note))
+        check = self._start_clef_check() if heard is False and self.state.urgency != "emergency" else None
+        if check is None:
+            await self._speak(self.engine.respond(text, note=note))
+            return
+        try:
+            held = await self._speak_unless_clef(self.engine.respond(text, note=note), check)
+        except BaseException:
+            check.cancel()
+            raise
+        if held:  # flagged before Claude said anything: the reply is dropped, the emergency line goes instead
+            await self._clef_emergency(text, held, replied=False)
+            return
+        if self.state.transfer and self.state.transfer.get("urgency") == "emergency":
+            check.cancel()
+            return
+        if check.done() and (check.cancelled() or check.exception()):
+            return  # already logged while the reply was held
+        verdict = await self._clef_result(check, final=True)
+        if verdict and self._clef_flags(verdict):  # flagged after the reply started: emergency line next
+            self.state.end = None
+            await self._clef_emergency(text, verdict, replied=True)
+
+    # ---- second emergency check (Clef on Cloudflare) -----------------------
+
+    def _start_clef_check(self) -> asyncio.Task | None:
+        if not self.clef:
+            return None
+        self._clef_started = asyncio.get_running_loop().time()
+        return asyncio.create_task(self.clef.check(list(self.state.transcript)), name="clef")
+
+    def _clef_flags(self, v: ClefVerdict) -> bool:
+        c = self.settings.clef
+        return v.is_emergency(c.threshold, c.use_urgency_choice)
+
+    async def _clef_result(self, task: asyncio.Task, final: bool) -> ClefVerdict | None:
+        """The check's verdict, waiting until hold_reply_ms (final=False: then it's left running) or timeout_s
+        (final=True: then it's dropped) after the check started. None if it isn't there by then or failed."""
+        c = self.settings.clef
+        limit = c.timeout_s if final else c.hold_reply_ms / 1000
+        wait_s = max(0.0, self._clef_started + limit - asyncio.get_running_loop().time())
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), timeout=wait_s)
+        except TimeoutError:
+            if final:
+                task.cancel()
+                self.state.add_action("clef_check", error="timeout")
+            return None
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("Clef check failed: %s", exc)
+            self.state.add_action("clef_check", error=str(exc)[:200])
+            return None
+
+    async def _speak_unless_clef(self, pieces: AsyncIterator[str], check: asyncio.Task) -> ClefVerdict | None:
+        """Speak Claude's reply, but before its first sentence wait (briefly) for the check. Returns the verdict if
+        it flagged an emergency in time, in which case nothing of the reply was spoken."""
+        hit: ClefVerdict | None = None
+
+        async def guarded() -> AsyncIterator[str]:
+            nonlocal hit
+            first = True
+            try:
+                async for piece in pieces:
+                    if first:
+                        first = False
+                        v = await self._clef_result(check, final=False)
+                        if v and self._clef_flags(v):
+                            hit = v
+                            return
+                    yield piece
+            finally:
+                await pieces.aclose()
+
+        await self._speak(guarded())
+        return hit
+
+    async def _clef_emergency(self, caller_text: str, v: ClefVerdict, replied: bool) -> None:
+        log.warning("Clef flagged an emergency (p=%.2f, urgency=%s, %.0f ms)", v.p_emergency, v.urgency, v.ms)
+        self.state.red_flags.append("clef")
+        self.state.add_action("red_flag", flag="clef", p_emergency=round(v.p_emergency, 3), urgency=v.urgency,
+                              ms=round(v.ms), after_reply=replied)
+        self.state.note_urgency("emergency")
+        await self._emergency(caller_text, in_history=True)
 
     # ---- voice messages (voicemail replacement) ----------------------------
 
@@ -561,15 +652,20 @@ class CallSession:
         else:
             msgs.append({"role": "user", "content": text})
 
-    async def _emergency(self, caller_text: str) -> None:
+    async def _emergency(self, caller_text: str, in_history: bool = False) -> None:
         er = self.script.emergency_response
         open_now = self.script.is_open()
         action = er.action_when_open if open_now else er.action_when_closed
         line = self.script.say(er.say_when_open if open_now else er.say_when_closed)
         self.state.add_action("emergency_response", clinic_open=open_now, action=action)
         # Keep the model's history consistent with what was said, in case the call continues.
-        self.engine.messages.append({"role": "user", "content": caller_text})
-        self.engine.messages.append({"role": "assistant", "content": line})
+        msgs = self.engine.messages
+        if not in_history:
+            msgs.append({"role": "user", "content": caller_text})
+        elif msgs and msgs[-1]["role"] == "assistant":  # Claude had already answered: explain the switch
+            msgs.append({"role": "user", "content": "[Clinic system note, not the caller: the automatic emergency "
+                                                    "check flagged what the caller said, so the emergency line was spoken.]"})
+        msgs.append({"role": "assistant", "content": line})
         await self._speak_text(line, protected=True)
         if action == "transfer":
             self.state.transfer = {"reason": f"Possible emergency ({caller_text[:120]})", "urgency": "emergency"}

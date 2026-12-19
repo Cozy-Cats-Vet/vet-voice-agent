@@ -6,6 +6,9 @@ and allows clinic IP addresses only. Don't expose its port any other way.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import logging
 import math
 from datetime import date
 from pathlib import Path
@@ -28,15 +31,18 @@ from ..script import Messages
 from .store import AUDIO_TYPES, ITEM_RE, KIND_LABELS, CallStore, ReadState
 
 HERE = Path(__file__).parent
+_CSP = ("default-src 'self'; media-src 'self'; img-src 'self' data:; style-src 'self'; script-src {scripts}; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 SECURITY_HEADERS = [
     (b"cache-control", b"no-store"),  # client and pet details: don't keep copies in browser caches
     (b"x-frame-options", b"DENY"),
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"no-referrer"),
-    (b"content-security-policy",
-     b"default-src 'self'; media-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'none'; "
-     b"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
 ]
+CSP_NO_SCRIPTS = (b"content-security-policy", _CSP.format(scripts="'none'").encode())
+# Only the call-pop page runs script (its own file, for the live feed and notifications).
+CSP_OWN_SCRIPTS = (b"content-security-policy", _CSP.format(scripts="'self'").encode())
+SCRIPT_PAGES = {"/callpop"}
 
 
 class SecurityHeadersMiddleware:
@@ -50,9 +56,11 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        csp = CSP_OWN_SCRIPTS if scope.get("path") in SCRIPT_PAGES else CSP_NO_SCRIPTS
+
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
-                message["headers"] = list(message.get("headers", [])) + SECURITY_HEADERS
+                message["headers"] = list(message.get("headers", [])) + SECURITY_HEADERS + [csp]
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
@@ -80,7 +88,9 @@ def _safe_next(value: str, default: str) -> str:
     return value if value.startswith("/") and not value.startswith("//") and "\\" not in value else default
 
 
-def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = None) -> Starlette:
+def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = None, pims=None,
+               calllog=None) -> Starlette:
+    """`calllog`: a CallLogService to use instead of the one settings.calllog would create (tests)."""
     web = settings.web
     messages = messages or Messages()
     store = CallStore(settings.resolve(settings.call_log_dir), tz, messages.default_id())
@@ -93,7 +103,9 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
     def render(request: Request, name: str, read: dict, status_code: int = 200, **context) -> Response:
         unread, urgent = store.unread_counts(read)
         return templates.TemplateResponse(request, name, {"unread": unread, "urgent_unread": urgent, "read": read,
-                                                          "script_editor": web.script_editor, **context},
+                                                          "script_editor": web.script_editor,
+                                                          "callpop": settings.callpop.enabled,
+                                                          "staff_calls": calllog is not None, **context},
                                           status_code=status_code)
 
     async def index(request: Request) -> Response:
@@ -101,12 +113,22 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         filters = {
             "q": p.get("q", "").strip()[:100],
             "urgency": p.get("urgency", "") if p.get("urgency") in ("emergency", "same_day", "routine") else "",
-            "outcome": p.get("outcome", "") if p.get("outcome") in ("transferred", "completed", "hung up") else "",
+            "outcome": p.get("outcome", "") if p.get("outcome") in ("transferred", "completed", "hung up", "staff",
+                                                                    "agent") else "",
             "from": p.get("from", ""),
             "to": p.get("to", ""),
         }
-        calls = store.search(filters["q"], filters["urgency"], filters["outcome"],
-                             _parse_day(filters["from"]), _parse_day(filters["to"]))
+        day_from, day_to = _parse_day(filters["from"]), _parse_day(filters["to"])
+        agent_outcome = "" if filters["outcome"] == "agent" else filters["outcome"]
+        calls = [] if filters["outcome"] == "staff" else store.search(filters["q"], filters["urgency"], agent_outcome,
+                                                                      day_from, day_to)
+        if calllog is not None and filters["outcome"] in ("", "staff"):
+            from .staffcalls import staff_calls
+
+            # In a thread: a long history takes a moment to read, and call pop and the AMI share this event loop.
+            staff = await asyncio.to_thread(staff_calls, calllog, tz, store.all(), q=filters["q"],
+                                            urgency=filters["urgency"], day_from=day_from, day_to=day_to)
+            calls = sorted(calls + staff, key=lambda c: c.started, reverse=True)
         pages = max(1, math.ceil(len(calls) / web.page_size))
         try:
             page = min(max(1, int(p.get("page", "1"))), pages)
@@ -281,10 +303,72 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
             Route("/admin/script", admin_script_post, methods=["POST"]),
             Route("/admin/script/history/{name}", admin_history),
         ]
+    callpop = None
+    if settings.callpop.enabled:
+        from .callpop import CallPop, routes as callpop_routes
+
+        if pims is None and settings.callpop.lookup:
+            from ..pims import create_pims
+
+            pims = create_pims(settings)
+        callpop = CallPop(settings, pims)
+        routes += callpop_routes(callpop, lambda request, name, **ctx: render(request, name, read_state.all(), **ctx),
+                                 _same_origin)
+
+    own_calllog = False
+    if calllog is None and settings.calllog.enabled:
+        from ..calllog.service import CallLogService
+        from ..script import load_script
+
+        script_file = settings.resolve(settings.script)
+        calllog = CallLogService(settings, tz, lambda: load_script(script_file))
+        own_calllog = True
+    staff_ami = None
+    if calllog is not None:
+        from .staffcalls import routes as staff_routes
+
+        routes[:0] = staff_routes(calllog, tz, lambda request, name, **ctx: render(request, name, read_state.all(), **ctx),
+                                  _same_origin, store)
+        if callpop is not None and callpop.ami is not None:
+            callpop.listeners.append(calllog.on_ami_event)  # one AMI login for call pop and call grouping
+        elif settings.callpop.ami_host and own_calllog:
+            from ..callpop.ami import AmiClient
+
+            cp = settings.callpop
+            staff_ami = AmiClient(cp.ami_host, cp.ami_port, cp.ami_username, cp.ami_secret, calllog.on_ami_event)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        ami_task = None
+        if callpop:
+            await callpop.start()
+        if own_calllog:
+            await calllog.start()
+        if staff_ami is not None:
+            ami_task = asyncio.create_task(staff_ami.run_forever())
+        try:
+            yield
+        finally:
+            if ami_task:
+                ami_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await ami_task
+            if own_calllog:
+                await calllog.stop()
+            if callpop:
+                await callpop.stop()
+
+    if (callpop is not None or calllog is not None) and not settings.web.allowed_hosts:
+        logging.getLogger("vetagent.web").warning(
+            "web.allowed_hosts is empty while call pop or staff calls are on: set it to the portal's own name "
+            "(see README, Access)")
     middleware = [Middleware(SecurityHeadersMiddleware)]
     if settings.web.allowed_hosts:  # refuse requests for other host names (DNS rebinding, stray proxies)
         middleware.insert(0, Middleware(TrustedHostMiddleware, allowed_hosts=settings.web.allowed_hosts))
-    return Starlette(routes=routes, middleware=middleware)
+    app = Starlette(routes=routes, middleware=middleware, lifespan=lifespan)
+    app.state.callpop = callpop
+    app.state.calllog = calllog
+    return app
 
 
 def _phone_filter(n: str) -> str:

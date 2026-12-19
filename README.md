@@ -5,7 +5,8 @@ The agent registers to the clinic PBX as an ordinary SIP extension. When the fro
 1. Looks the caller up in the practice-management system (NectarVet) by caller ID.
 2. Greets them right away, by name if they're on file.
 3. Holds a conversation driven by `config/script.yaml`: picks the matching flow (sick pet, appointment, refill, general), asks that flow's questions, and follows the guidance written for each one.
-4. Watches for emergencies in two ways: red-flag phrases checked in code on every utterance, and the model's own triage.
+4. Watches for emergencies in up to three ways: red-flag phrases checked in code on every utterance, an optional
+   second check by Cloudflare's Clef decision model on every utterance, and the model's own triage.
 5. Takes appointment requests and messages, transfers to staff when needed, and logs the call to the client's NectarVet record.
 
 ```
@@ -16,6 +17,14 @@ The agent registers to the clinic PBX as an ordinary SIP extension. When the fro
                                                                                 │
                                                      NectarVet (lookup, call note) ◀┘
 ```
+
+A second process, the **staff portal** (`python -m vetagent web`, the `portal` service in docker-compose.yml), serves:
+
+- **Calls and Messages:** the agent's calls and the messages it took. With `calllog` on, every call staff answered or
+  made is listed beside them too, transcribed by Deepgram and summarized by Claude ([docs/calllog.md](docs/calllog.md)).
+- **Call pop:** incoming calls from the PBX's AMI with the NectarVet client and cats, on the page and as desktop
+  notifications ([docs/callpop.md](docs/callpop.md)).
+- **Script:** an editor for `config/script.yaml`.
 
 ## Model choice
 
@@ -47,18 +56,35 @@ src/vetagent/session.py     one call: STT → safety → Claude → TTS, transfe
 src/vetagent/llm.py         Claude streaming + tool loop
 src/vetagent/tools.py       tools the model can call, per-call state
 src/vetagent/safety.py      red-flag detector
+src/vetagent/clef.py        optional second emergency check (Clef-flash on Cloudflare Workers AI)
+bench/clef/                 emergency/intent benchmark and Docker test kit for Clef (local CPU or Cloudflare)
 src/vetagent/script.py      script model + system-prompt rendering
 src/vetagent/pims/          PIMS interface, mock, NectarVet GraphQL client
 src/vetagent/speech/        Deepgram streaming STT and Aura TTS
 src/vetagent/simulate.py    type-as-the-caller simulator
+src/vetagent/web/           staff portal: calls, messages, script editor, call pop and staff-call pages
+src/vetagent/callpop/       call pop: AMI watcher and caller lookup for the portal's /callpop page
+src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -> Claude summary (docs/calllog.md)
 ```
 
 ## Setup
 
 ```bash
-cp .env.example .env                                 # ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, SIP_PASSWORD, NectarVet creds
+cp .env.example .env                                 # ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, SIP_PASSWORD, NectarVet creds,
+                                                     # AMI_SECRET and RECORDINGS_HOST_PATH (call pop, staff calls)
 cp config/settings.example.yaml config/settings.yaml # PBX address, extension, transfer target
-pip install -e ".[dev]"
+pip install -e ".[dev,web]"
+```
+
+On the clinic server, Docker Compose runs two services from the same image:
+
+- `vetagent` runs the agent (`run`). Host networking for SIP and RTP; `config/` is mounted read-only.
+- `portal` runs the staff portal (`web`) on `web.host:web.port` (127.0.0.1:8080), behind the clinic's reverse proxy.
+  It mounts `config/` read-write (the Script page saves there), `logs/`, `data/` (the staff-call database) and the
+  UCM's recordings share read-only from `RECORDINGS_HOST_PATH`.
+
+```bash
+docker compose up -d --build            # both services; settings.yaml is read from ./config, never baked into the image
 ```
 
 pjsua2, the PJSIP Python bindings, isn't on PyPI. The easiest route is Docker: `docker compose build` compiles it in `docker/Dockerfile`. To build it by hand, follow the steps in that file: configure, make, then `make` and `pip install .` in `pjsip-apps/src/swig/python`. Only the `run` and `sip-test` commands need it.
@@ -155,6 +181,9 @@ python -m vetagent nectarvet-appointment-types  # appointment type ids for booki
 python -m vetagent consistency --runs 5    # replay config/scenarios.yaml through Claude 5x each; compare decisions
 python -m vetagent test-alert after_hours   # post a test alert to the after-hours Chat space
 python -m vetagent web                     # call records page (serve it behind the reverse proxy)
+python -m vetagent calllog status          # staff calls: what is queued, failed or waiting for a summary
+python -m vetagent calllog requeue 123     # try a failed staff-call recording again
+python -m vetagent calllog import OLD_DB   # one-time import of the old call-log transcripts (docs/calllog.md)
 python -m vetagent sip-test                # register; answer with beep + echo; then transfer (no cloud keys needed)
 python -m vetagent run                     # the real agent
 ```
@@ -172,7 +201,11 @@ Suggested order: `prompt` → `simulate` (tune the script) → `sip-test` agains
 - **Red flags** (checked in code on every utterance): urinary blockage now also matches "in and out of the litter box";
   new flags cover back-leg paralysis (possible blood clot), swallowed string or thread, and open-mouth breathing or
   panting; lily pollen or water, dog flea products, permethrin, acetaminophen and essential oils were added to toxins.
-  The dog bloat flag was removed.
+  The dog bloat flag was removed. Later additions: blood in vomit or stool and repeated vomiting (`gi_blood`),
+  difficult birth (`birth`), "not peeing", "just drops" and crying in the litter box, whitish gums, heaving or
+  open-mouth breathing, seizures described without the word ("paddling", "had a fit"), "won't get up", bites and
+  puncture wounds, hot car and heat stroke, and bleeding that won't stop. Past history in the same clause ("had a
+  seizure two years ago") no longer fires.
 - **Booking types** are limited to cats. The mock clients' pets are all cats, and the speech keyterms are cat drugs and
   terms.
 
@@ -180,8 +213,17 @@ Have the medical director review the triage lists and red flags before go-live.
 
 ## Call records page
 
-`python -m vetagent --settings config/settings.yaml web` serves a read-only page of the calls the agent has
-handled. It reads the JSON logs in `call_log_dir`. Install it with `pip install -e '.[web]'`.
+`python -m vetagent --settings config/settings.yaml web` serves the staff portal. Its Calls page lists the calls the
+agent has handled, read from the JSON logs in `call_log_dir`. Install it with `pip install -e '.[web]'`.
+
+With `calllog.enabled`, the same list also shows calls staff answered or made (chips "Answered by staff" or "Outgoing
+call by staff", plus "Transferred from AI agent" when the agent handed that caller over just before). Each has its own
+page with Claude's summary, the transcript of every leg and the recordings, and `/staff/pending` shows the
+transcription queue with a **Try again** button. The outcome filter adds "Staff calls" and "Any AI agent call". See
+[docs/calllog.md](docs/calllog.md).
+
+With `callpop.enabled`, the same process also runs the **Call pop** page: incoming calls from the PBX, with
+the client and pets, on the page and as desktop notifications. See [Call pop setup](#call-pop-setup).
 
 - **List.** Newest first: time, caller number, client and pet, urgency badge, the agent's summary, and chips
   for what happened (appointment request, message, time requested, transferred, transfer failed, emergency,
@@ -201,6 +243,11 @@ handled. It reads the JSON logs in `call_log_dir`. Install it with `pip install 
   port: keep `web.host` at 127.0.0.1 when the proxy runs on the same machine, or otherwise firewall the port to
   the proxy's address. Set `web.forwarded_allow_ips` to the proxy's address so logs show real client IPs. Pages
   aren't cached and can't be framed, and everything callers said is escaped.
+- **Staff calls and call pop raise the stakes.** With `calllog` on, the page serves whole staff conversations and
+  their audio; with `callpop` on, a live feed of who is calling. An IP allowlist alone then isn't enough: set
+  `web.allowed_hosts` to the page's own name (otherwise a web page a staff member opens could reach the portal
+  through DNS rebinding), and add a sign-in at the proxy (basic auth, or the clinic's single sign-on), at least
+  for `/staff`. The portal logs a warning at start-up when either is on and `web.allowed_hosts` is empty.
 
 ### Script page (editing script.yaml)
 
@@ -223,6 +270,87 @@ re-reads the script for every call.
   at the reverse proxy to the computers that should have it, or set `web.script_editor: false`. The web process
   needs write access to the config folder (the agent itself only reads it).
 - `python -m vetagent check-script` runs the same checks from the command line.
+
+## Staff calls (call summaries)
+
+Every call the UCM records, including the ones staff answer or make, is transcribed by Deepgram's batch API and
+summarized by Claude, and shows up in the portal's Calls list. It runs inside the `portal` service and is off until
+`calllog.enabled` is true. This replaces the separate call-log container. More detail: [docs/calllog.md](docs/calllog.md).
+
+### Setting it up
+
+1. **Mount the recordings.** Mount the UCM's recordings share on the server (CIFS/NFS, as call-log had it, e.g.
+   `/mnt/PBX_Recordings_000B82F23C66`) and set `RECORDINGS_HOST_PATH` in `.env` to that folder. The `portal` service
+   mounts it read-only at `/mnt/recordings`; nothing ever changes or deletes a recording.
+2. **Keys.** Staff calls use the agent's own `DEEPGRAM_API_KEY` and `ANTHROPIC_API_KEY` from `.env`.
+3. **Settings.** In `settings.yaml`, copy the `calllog:` block from `settings.example.yaml` and set:
+   - `enabled: true`
+   - `agent_extensions`: the AI agent's extension, so its calls (which it already transcribes) aren't sent twice.
+     Not 6400, the front desk ring group.
+   - `multichannel: false`: the clinic's UCM records mono 8 kHz WAV, so Deepgram tells the speakers apart itself.
+     Check one file with `ffprobe` if the UCM settings change.
+   - `backfill_months` (default 3): how many months of past recordings to transcribe at first start. Each one costs
+     Deepgram and Claude time, so keep it small, and import the old transcripts first (below).
+   - `summary_model` (default `claude-sonnet-5-5`; `claude-haiku-5-5` is much cheaper, compare on real calls).
+4. **Grouping transfers (optional).** Fill in `callpop.ami_host`, `ami_username` and `AMI_SECRET` (an AMI user with
+   `read = call,cdr`, no write). The recordings of one transferred call are then summarized together. This works
+   even if the call-pop page itself is off.
+5. **What Claude writes.** `staff_calls` in `script.yaml` (also on the Script page) holds the summary instructions
+   and `also_note`, extra things to look for in every call.
+6. **Import the old call-log transcripts** if call-log has been running (next section). Do this before the first
+   start with `enabled: true`.
+7. **Start it.** `docker compose up -d --build portal`, then watch `/staff/pending` (linked from the Calls page) fill
+   and empty. `python -m vetagent calllog status` shows the same from the command line.
+8. **Lock the portal down.** It now shows whole staff conversations and their audio: set `web.allowed_hosts` and a
+   sign-in at the reverse proxy, at least for `/staff` (see Access, above).
+
+Privacy: audio goes to Deepgram with `mip_opt_out=true` (not used for training) and `redact=pci` (card numbers
+masked); only the transcript text goes to Claude. `keep_call_records_days` also clears staff-call transcripts and
+summaries, and recordings already older than that are never sent.
+
+### Importing the old call-log transcripts
+
+This copies call-log's finished Whisper transcripts (with their call grouping) so they stay searchable in the
+portal. Unfinished or failed ones are left for the new backfill to pick up if they're inside `backfill_months`.
+Run it once, **before** starting the portal with `calllog.enabled: true`; otherwise the backfill sends those months
+to Deepgram first, and the import then skips them as already there.
+
+```bash
+(cd /path/to/call-log && docker compose stop transcriber)   # stop call-log first (its service is "transcriber")
+# copy call-log's database and transcript files out of its Docker volume
+docker run --rm -v call-log_transcriber-data:/old -v "$PWD/data/old-calllog:/out" alpine cp -r /old/. /out/
+# import them into the portal's staff-call database
+docker compose run --rm -v "$PWD/data/old-calllog:/old:ro" portal \
+  calllog import /old/db/transcripts.db --transcripts /old/transcripts
+```
+
+It prints how many calls were imported, already there, or had no transcript. Imported calls keep their Whisper text
+and show "(no summary)"; add `--summarize` to have Claude summarize every one of them (this costs a Claude request per
+call). Running it again is safe: calls already imported are skipped. The defaults assume call-log's own paths
+(`/mnt/nas/recordings` for the NAS, `/data/transcripts` for the text files); `--old-recordings` and
+`--old-transcripts` change them.
+
+### Day to day
+
+- `/staff/pending` lists recordings waiting, being transcribed or failed. A failure is retried automatically
+  (`max_attempts`, `retry_after_s`), then waits for **Try again** there or `python -m vetagent calllog requeue <id>`.
+- Until the new pipeline has matched call-log for a week, both can run side by side: both only read the NAS. Give the
+  portal its own AMI user, and move call-log off port 8080 (`WEB_PORT` in call-log's `.env`) if both run on the same machine.
+
+## Call pop setup
+
+The Call pop page is off until `callpop.enabled` is true. Short version (details and front-desk setup in
+[docs/callpop.md](docs/callpop.md)):
+
+1. On the UCM, add an AMI user for the portal with `read = call,cdr` and no write permissions, and put its password
+   in `.env` as `AMI_SECRET`.
+2. In `settings.yaml`, fill in `callpop`: `enabled: true`, `ami_host`, `ami_username`, and `watch_trunks` (every
+   inbound call on those trunks, once per call; usually what you want) and/or `watch_extension`.
+3. Set `record_url` to a NectarVet client address with the client's id replaced by `{client_id}`.
+4. Serve the portal over **https** through the proxy (browsers only allow desktop notifications there), open
+   `/callpop` on each front-desk computer and press **Turn on desktop notifications**.
+5. To check the AMI field names against the UCM, set `log_events: true`, run with `-v`, place a test call, then turn
+   it off. `test_button: true` adds a **Test pop** button that fakes a call.
 
 ## Messages (voicemail replacement)
 
@@ -324,7 +452,8 @@ Everything in `config/script.yaml` is plain text meant for clinic staff to edit:
 
 - `flows`: each flow has `when` (when it applies), ordered `questions` (`ask` plus optional `guidance`), and `completion` (what to do at the end). Add a flow by copying one.
 - `triage`: examples for each urgency level. The model uses these to classify the call.
-- `red_flags`: regular expressions checked in code before the model runs. A match triggers `emergency_response` immediately: transfer during open hours, or the ER referral after hours (configurable).
+- `red_flags`: regular expressions checked in code before the model runs. A match triggers `emergency_response` immediately: transfer during open hours, or the ER referral after hours (configurable). Phrases about the past in the same clause ("had a seizure two years ago") don't count. `tests/test_red_flags.py` and the 58 lines in `bench/clef/cases.jsonl` must keep passing when you edit them.
+- Optional second emergency check: with `clef.enabled` in settings.yaml, every caller line is also scored by Cloudflare's Clef-flash decision model against the `triage.emergency` list, while Claude prepares its reply (about 200 ms). If it flags an emergency before the reply starts, the reply is dropped and `emergency_response` runs; if it flags one later, the emergency line follows the reply. If Cloudflare is slow or down, the call goes on with the phrases and Claude. Measured from the clinic: 23 of 25 test emergencies caught and no false alarms at the 0.7 threshold, against 9 of 25 for the original phrase list. See `bench/clef/README.md` to test it.
 - `rules` and `style`: hard rules and how the agent should sound.
 - `decision_rules`: numbered steps the model follows to choose a flow, the question order, urgency (from the triage lists
   only; the more urgent level when in doubt; never lowered), and what to do when it doesn't know (say so, offer a
@@ -371,14 +500,24 @@ I'd recommend doing the first, and the second only where it clearly helps.
 
 ## Same-day problems
 
-Same-day problems go to staff. **While the clinic is open**, the agent transfers the call (`transfer_to_staff`, urgency
-`same_day`) after saying the same-day sentence from `phrases`. **When the clinic is closed, or if the transfer didn't go
+Same-day problems go to staff. **While the clinic is open** (and not on its lunch break), the agent transfers the call (`transfer_to_staff`, urgency
+`same_day`) after saying the same-day sentence from `phrases`. **When the clinic is closed, at lunch, or if the transfer didn't go
 through**, it takes an urgent message (urgency `same_day`) with the symptoms in the caller's words. It says the team
 will call back as soon as possible and points to the emergency hospital if the cat gets worse. This is enforced in
 code: `request_appointment` and the booking tools refuse anything same-day and say which of the two to do. Once a call
 reaches same-day it can't be lowered, so a later "routine" request on the same call is refused too.
 
 ## When things go wrong, after hours, and long or silent calls
+
+- **Holidays.** `clinic.holidays` lists days the clinic is closed all day, handled exactly like after hours. `"12-25"`
+  repeats every year; `"2026-11-26"` is that day only. Today the list is Christmas Day and New Year's Day. The agent
+  tells callers it's closed for the holiday, and "when we next open" skips holidays.
+- **Lunch break.** `clinic.lunch_break` (12:00 to 1:00 PM) is time staff don't answer the phone. Emergencies are still
+  transferred, with the emergency hospital as the fallback. Same-day problems and requests for a person become
+  messages, and callers are told the team will call back after lunch (`messages.callback_at_lunch`, "after 1 PM").
+  If Claude fails during lunch, the fixed lines `fallbacks.trouble_lunch` and `cant_help_lunch` are used. A day whose
+  hours end before lunch starts (such as a Saturday closing at noon) has no lunch break; only the part inside opening
+  hours counts.
 
 - **After hours, nobody gets transferred.** `transfer_to_staff` is refused in code while the clinic is closed. The
   agent says the team has gone home and offers a message (`fallbacks.staff_gone_home`). The one exception is an
@@ -399,8 +538,8 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
   inbox.
 - **Long calls.** After `wrap_up_after_min` (10) the model is told to wrap up. At `max_call_min` (15) a fixed line ends
   the call.
-- **Callback promises.** The agent tells callers only what `messages.callback_when_open` and `callback_when_closed`
-  say ("after we open tomorrow at 8 AM"). Set these to what the team can actually keep.
+- **Callback promises.** The agent tells callers only what `messages.callback_when_open`, `callback_when_closed` and
+  `callback_at_lunch` say ("after we open tomorrow at 8 AM"). Set these to what the team can actually keep.
 - **End of life.** A `pet_passed` flow handles a cat that has died, euthanasia and aftercare. It asks no triage
   questions, offers sympathy once, and asks staff to stop reminders. Have the team review the wording.
 - **Someone calling for another person's cat** (family, pet sitter): the agent helps and notes the caller's name and
@@ -420,6 +559,12 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
 - **Logs:** what callers say and key in is logged only with `-v` (debug). Normal logs carry call events and numbers;
   the full transcript lives in the call record. Google Chat webhook URLs are never logged.
 - **Web page:** besides the reverse proxy, you can set `web.allowed_hosts` so the page answers only to its own name.
+- **Clef emergency check** (`clef`, off by default): the last few lines of what was said on the call (by default 6)
+  go to Cloudflare Workers AI with each caller line. Cloudflare lists the model as zero data retention. No records
+  data is sent.
+- **Staff calls** (`calllog`, off by default): recordings of calls staff answered go to Deepgram with model-training
+  opt-out and card-number masking, and their transcripts (never audio) go to Claude for a summary. The portal then
+  shows whole staff conversations, so keep it limited to clinic computers. See [docs/calllog.md](docs/calllog.md).
 
 ## Booking (requests wait for staff approval)
 
@@ -452,14 +597,19 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 
 ## What has been tested
 
-- **`pytest`: 247 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 387 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, and the startup warning for sample values.
   - **Red flags:** a must-match and a must-not-match list of cat phrasings (such as "he stopped breathing" matching
-    while "no straining in the litter box" doesn't), and cat words such as kitten, kitty and feline.
+    while "no straining in the litter box" doesn't), past history not firing, the 58 labeled lines in
+    `bench/clef/cases.jsonl`, and cat words such as kitten, kitty and feline.
+  - **Clef emergency check:** the Cloudflare request (account, token, the last lines of the call, the triage list) and
+    reply envelope, thresholds, off unless configured, a flag before the reply (reply dropped, emergency transfer), a
+    flag after it (emergency line follows, history kept valid), a failed check ignored, and the phrase list going
+    first without waiting for Clef.
   - **Caller ID and keypad:** SIP header parsing, internal-extension callers, the attended-transfer hand-over, only the
     PBX allowed to send calls, cleaned display names, keypad entry (`#`, digit count, timeout, `*` to start over with a
     spoken prompt, read-back, too-short prompt, barge-in), callback read-back.
@@ -476,6 +626,15 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
     keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save).
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
     consistency runner (scoring, pinned clock, starter scenarios valid).
+  - **Holidays and lunch:** closed all day on a holiday, next opening skips holidays, emergencies only at lunch, the
+    lunch callback wording, and invalid dates or times refused (also on the Script page).
+  - **Call pop:** AMI login and refused logins, a silent connection dropped, a bad event not dropping it, which AMI events pop (trunk or extension, one pop
+    per call until hang-up, outbound never), the caller lookup arriving after the pop, the live page and its
+    script policy, the test button's cross-site check, and a tab that falls behind reconnecting.
+  - **Staff calls:** recording names and direction, finished-file detection, backfill and retention, agent and
+    too-short recordings skipped, the Deepgram request (training opt-out, card masking) and response, retries,
+    restart recovery, joining a transfer's legs (never with an unrelated call), the summary prompt and red flags,
+    the old call-log import, and the portal list, detail, audio and queue pages.
   - **NectarVet client** against a mock shaped like the docs: field mapping, tokens, permission errors,
     `addCommunication`.
 - **SIP against a local Asterisk PBX** (`sip-test` mode): registration, answering, two-way audio (beep and echo), and
@@ -486,4 +645,5 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
   were picked up. With no identity headers, the agent stayed on "internal extension" as intended.
 - **Keypad against the same Asterisk:** RFC 2833 and SIP INFO both delivered every key exactly once.
 - **Not yet tested against the live services:** Claude, Deepgram and NectarVet weren't reachable from the build
-  environment. Run `simulate` with your Anthropic key first, then `run` with Deepgram.
+  environment. Call pop and staff calls haven't yet run against the clinic's UCM (AMI field names), NAS share,
+  Deepgram batch API or Claude summaries. Run `simulate` with your Anthropic key first, then `run` with Deepgram.
