@@ -11,7 +11,7 @@ git clone --branch claude/project-thread-91y0nq https://github.com/Cozy-Cats-Vet
 cd clef-test/bench/clef
 docker compose up -d clef            # first start downloads the model (6 GB), then starts the server
 docker compose logs -f clef          # wait for "server is listening", then Ctrl-C
-docker compose run --rm viability    # 5-15 minutes; prints the report and saves results/report.md + report.json
+docker compose run --build --rm viability    # 5-15 minutes; prints the report and saves results/report.md + report.json
 docker compose down                  # stops it; the model stays in the clef-models volume for next time
 ```
 

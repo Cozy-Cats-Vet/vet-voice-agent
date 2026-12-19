@@ -2,7 +2,7 @@
 #
 #   cd bench/clef
 #   docker compose up -d clef                         # first start downloads the model (~6 GB), then serves it
-#   docker compose run --rm viability                 # accuracy, latency, determinism, parallel calls -> ./results
+#   docker compose run --build --rm viability                 # accuracy, latency, determinism, parallel calls -> ./results
 #   docker compose down                               # stop; the model stays in the clef-models volume
 #
 # Settings (env or a .env file next to this one): CLEF_QUANT, CLEF_THREADS, CLEF_CPUS, CLEF_PARALLEL, CLEF_PORT.

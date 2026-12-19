@@ -118,23 +118,39 @@ def post(url: str, body: dict, timeout: float = 120) -> tuple[dict, float]:
 
 
 def _prob(ans) -> float:
-    """noul answers: a probability, either bare or inside an object."""
+    """noul answers: a probability, bare or in an object ({"type": "noul", "noul": 0.94} from llama.cpp)."""
     if isinstance(ans, (int, float)):
         return float(ans)
-    for k in ("probability", "p", "yes", "value", "score"):
-        if isinstance(ans, dict) and isinstance(ans.get(k), (int, float)):
-            return float(ans[k])
+    if isinstance(ans, dict):
+        for k in (ans.get("type"), "noul", "probability", "p", "yes", "value", "score"):
+            if k and isinstance(ans.get(k), (int, float)):
+                return float(ans[k])
     raise ValueError(f"can't read noul answer: {ans!r}")
 
 
 def _choice(ans) -> tuple[str, dict]:
+    """choice answers: a label and/or per-option probabilities, in whichever shape the server uses."""
+    if isinstance(ans, str):
+        return ans, {}
     if isinstance(ans, dict):
-        label = ans.get("choice") or ans.get("answer") or ans.get("label") or ans.get("value")
-        probs = ans.get("probabilities") or ans.get("probs") or {}
-        if not label and probs:
+        probs: dict = {}
+        label = None
+        for k in (ans.get("type"), "choice", "answer", "label", "value"):
+            v = ans.get(k) if k else None
+            if isinstance(v, str) and label is None:
+                label = v
+            elif isinstance(v, dict) and not probs:
+                probs = v
+        for k in ("probabilities", "probs", "scores", "distribution"):
+            if isinstance(ans.get(k), dict) and not probs:
+                probs = ans[k]
+        # a dict of option -> probability may itself be nested ({"billing": {"p": 0.9}})
+        probs = {o: (v if isinstance(v, (int, float)) else _prob(v)) for o, v in probs.items()}
+        if label is None and probs:
             label = max(probs, key=probs.get)
-        return label, probs
-    return str(ans), {}
+        if label is not None:
+            return label, probs
+    raise ValueError(f"can't read choice answer: {ans!r}")
 
 
 def run_clef(cases: list[dict], url: str, repeat: int, long: bool, threshold: float) -> tuple[list[dict], dict]:
