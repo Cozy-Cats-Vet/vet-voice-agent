@@ -1,5 +1,15 @@
 # Plan: bring the PBX call-pop into vet-voice-agent
 
+> **Status (Dec 2026): built.** This is the original plan, kept for the record. How it works and how to set it up:
+> [callpop.md](callpop.md) and the README's "Call pop setup". Where the build differs from the plan below:
+> - Call pop runs inside the portal (`python -m vetagent web`, compose service `portal`), not as its own `callpop`
+>   service on port 8765, and the page gets calls over Server-Sent Events (`/callpop/events`), not a WebSocket.
+> - The AMI client is a small asyncio one (`callpop/ami.py`); panoramisk and the fallback manager weren't kept.
+> - The per-workstation NectarVet rollout (`NECTARVET_DEVICES`) wasn't ported: every open page gets the lookup.
+> - The test inject listener became the page's **Test pop** button (`callpop.test_button`).
+> - Still to do: step 5, the live check against the UCM. The "later" idea of showing calls the agent never saw is
+>   covered by staff calls ([calllog.md](calllog.md)).
+
 Source: `pbx_project` (Grandstream UCM AMI relay + Chrome MV3 extension for call pop).
 Work happens on the `development` branch; `main` stays as it is.
 
