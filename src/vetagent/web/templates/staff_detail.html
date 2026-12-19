@@ -4,8 +4,7 @@
 <p><a href="/">← All calls</a></p>
 <h1>{{ call.caller_number | phone }}{% if call.client_name %} · {{ call.client_name }}{% endif %}</h1>
 <p class="meta">{{ call.started.strftime("%A, %B %-d, %Y at %-I:%M %p") }}{% if call.duration %} · {{ call.duration }}{% endif %}
-  · Answered by staff{% if call.extensions %} (ext. {{ call.extensions | join(", ") }}){% endif %}
-  {% if call.direction == "outbound" %} · outgoing call{% endif %}
+  · {{ "Outgoing call by staff" if call.direction == "outbound" else "Answered by staff" }}{% if call.extensions %} (ext. {{ call.extensions | join(", ") }}){% endif %}
   {% if call.data %} · <span class="badge {{ call.urgency }}">{{ call.urgency.replace("_", " ") }}</span>{% endif %}</p>
 {% if call.agent_call %}<p class="sub">Transferred from the AI agent: <a href="{{ call.agent_call.url }}">see what the caller told the agent first</a>.</p>{% endif %}
 

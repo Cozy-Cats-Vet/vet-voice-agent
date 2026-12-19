@@ -11,7 +11,7 @@
   <select name="outcome" aria-label="Outcome">
     <option value="">Any outcome</option>
     {% for v, label in [("transferred","Transferred"),("completed","Handled by agent"),("hung up","Caller hung up")]
-       + ([("agent","Any AI agent call"),("staff","Answered by staff")] if staff_calls else []) %}
+       + ([("agent","Any AI agent call"),("staff","Staff calls (in and out)")] if staff_calls else []) %}
     <option value="{{ v }}" {% if filters.outcome == v %}selected{% endif %}>{{ label }}</option>
     {% endfor %}
   </select>

@@ -114,11 +114,10 @@ class StaffCall:
 
     @property
     def chips(self) -> list[tuple[str, str]]:
-        out: list[tuple[str, str]] = [("Answered by staff", "muted")]
+        out: list[tuple[str, str]] = [("Outgoing call by staff" if self.direction == "outbound" else "Answered by staff",
+                                       "muted")]
         if self.agent_call is not None:
             out.append(("Transferred from AI agent", "good"))
-        if self.direction == "outbound":
-            out.append(("Outgoing", "muted"))
         if self.red_flags:
             out.append(("Emergency words", "danger"))
         d = self.data or {}

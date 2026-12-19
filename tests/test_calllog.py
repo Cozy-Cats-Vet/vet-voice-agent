@@ -409,6 +409,18 @@ async def test_staff_calls_sit_in_the_calls_list(portal):
     assert "Dana called" not in client.get("/", params={"q": "lily"}).text
 
 
+async def test_outgoing_calls_are_labelled(settings, cfg, store, script, tmp_path):
+    settings.web.inbox_db = str(tmp_path / "inbox.sqlite")
+    svc = make_service(settings, cfg, store, script, FakeClaude([SUMMARY]), lambda r: httpx.Response(200, json=DG_BODY))
+    queue_recording(cfg, store, "auto-{t}-105-4435550199.wav")
+    await svc.transcribe_once()
+    await svc.summarize_once()
+    client = TestClient(create_app(settings, TZ, calllog=svc))
+    page = client.get("/").text
+    assert "Outgoing call by staff" in page and "(443) 555-0199" in page and "Answered by staff" not in page
+    assert "Dana called" in client.get("/", params={"q": "4435550199"}).text
+
+
 async def test_staff_call_page_audio_and_queue(portal, store):
     client, job = portal
     page = client.get(f"/staff/job-{job['id']}")

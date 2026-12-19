@@ -33,9 +33,10 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
   `claude-sonnet-5-5`) writes: client name, cats, reason, outcome, follow-up, urgency and a short summary. Only the
   transcript text is sent. The instructions are `staff_calls` in script.yaml (editable on the Script page).
   Emergency words are found with the agent's own `red_flags` list, in code.
-- **Calls list.** Staff calls carry an "Answered by staff" chip, plus "Transferred from AI agent" when the agent
+- **Calls list.** Staff calls carry an "Answered by staff" or "Outgoing call by staff" chip, plus "Transferred from AI agent" when the agent
   handed the same caller over in the 15 minutes before, with a link to the agent's call. The outcome filter has
-  "Answered by staff" and "Any AI agent call". Search covers transcripts, summaries and phone numbers.
+  "Staff calls (in and out)" and "Any AI agent call". Outgoing calls (a staff extension dialing out) are
+  transcribed and summarized the same way; the number shown is the one dialed. Search covers transcripts, summaries and phone numbers.
 - **Retention.** `keep_call_records_days` also clears staff-call transcripts and summaries. Recordings on the NAS
   belong to the UCM and are never changed or deleted.
 
