@@ -211,7 +211,7 @@ def probe(cases: list[dict]) -> dict:
 def render_probe(r: dict) -> str:
     h, p = r["host"], r["probe"]
     return "\n".join([
-        "# Clef-flash on CPU: viability report", "",
+        "# Clef-flash: viability report", "",
         "**Verdict: NOT VIABLE as configured** (stopped after the timing probe; FULL=1 runs everything)", "",
         f"- One short turn: {p['short_ms']} ms. One turn late in a call: {p['long_ms']} ms. "
         f"The pass line is {MAX_P95_MS:.0f} ms.",
@@ -229,7 +229,7 @@ def render_probe(r: dict) -> str:
 def render(r: dict) -> str:
     h, rx, c, cl, cc = r["host"], r["regex"], r["clef"], r["clef_long"], r["concurrent"]
     lines = [
-        "# Clef-flash on CPU: viability report", "",
+        "# Clef-flash: viability report", "",
         f"**Verdict: {'VIABLE' if r['viable'] else 'NOT VIABLE as configured'}**", "",
         *[f"- {'PASS' if ok else 'FAIL'}: {name}" for name, ok in r["checks"].items()], "",
         "## Host", "", f"- Backend: {h.get('backend')}",
