@@ -27,8 +27,8 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
   once; a failure is retried after `retry_after_s`, up to `max_attempts`, then shown on the queue page with a
   **Try again** button.
 - **Grouping.** With an AMI login (the `callpop` one, even if the call-pop page is off), a transfer's recordings are
-  joined into one call and summarized together. A recording is only joined when exactly one call fits; otherwise it
-  stays on its own. Without AMI every recording is its own call.
+  joined into one call and summarized together. A recording is only joined to a call whose legs started nearby and
+  share its caller number or extension, and only when exactly one call fits; otherwise it stays on its own. Without AMI every recording is its own call.
 - **Summary.** Once every leg is transcribed and nothing has changed for `settle_s`, Claude (`summary_model`, default
   `claude-sonnet-5-5`) writes: client name, cats, reason, outcome, follow-up, urgency and a short summary. Only the
   transcript text is sent. The instructions are `staff_calls` in script.yaml (editable on the Script page).
@@ -37,7 +37,8 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
   handed the same caller over in the 15 minutes before, with a link to the agent's call. The outcome filter has
   "Staff calls (in and out)" and "Any AI agent call". Outgoing calls (a staff extension dialing out) are
   transcribed and summarized the same way; the number shown is the one dialed. Search covers transcripts, summaries and phone numbers.
-- **Retention.** `keep_call_records_days` also clears staff-call transcripts and summaries. Recordings on the NAS
+- **Retention.** `keep_call_records_days` also clears staff-call transcripts and summaries, and recordings
+  already older than that are never sent to Deepgram, even inside `backfill_months`. Recordings on the NAS
   belong to the UCM and are never changed or deleted.
 
 ## Setting it up
@@ -49,10 +50,15 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
 3. For grouping, fill in `callpop.ami_host`, `ami_username` and `AMI_SECRET` (an AMI user with read = call,cdr).
 4. Check one recording first: `ffprobe` (or any audio tool) on a .wav from the share. If it has 2 channels, set
    `multichannel: true`.
-5. `docker compose up -d --build portal`, then watch `/staff/pending` fill and empty.
+5. If call-log has been running, import its transcripts now, **before** the portal starts with `enabled: true`
+   (see below). Otherwise the backfill scan sends the last `backfill_months` of audio to Deepgram first, and the
+   import then skips those calls as already there: you pay twice and lose the old transcripts.
+6. `docker compose up -d --build portal`, then watch `/staff/pending` fill and empty.
+7. The portal now shows staff conversations: set `web.allowed_hosts` and a sign-in at the proxy (README, Access).
 
 ### Bringing over the old transcripts
 
+Do this before the first start with `calllog.enabled: true` (step 5 above; the import itself works with it off).
 Stop the old call-log container, then copy its database and transcript files out of its `transcriber-data`
 volume and import them once (finished transcripts only; they keep their Whisper text and get no summary unless
 you add `--summarize`):

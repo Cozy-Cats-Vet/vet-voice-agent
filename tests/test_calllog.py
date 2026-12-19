@@ -142,6 +142,25 @@ def test_agent_calls_and_hang_ups_are_skipped_and_old_files_need_no_watching(cfg
     assert store.claim_next() is None
 
 
+def test_a_recording_that_vanishes_before_it_finishes_is_failed(settings, cfg, store, script):
+    svc = make_service(settings, cfg, store, script, FakeClaude([]), lambda r: httpx.Response(500))
+    f = write_wav(month_dir(cfg) / f"auto-{epoch(datetime.now())}-+14105550142-101.wav")
+    scan(store, cfg, TZ, [month_dir(cfg).name], LIVE, cfg.stable_scans)
+    f.unlink()
+    assert svc.fail_vanished() == 1
+    job = store.jobs_by_paths([str(f)])[str(f)]
+    assert job["state"] == "failed" and "disappeared" in job["last_error"]
+
+
+def test_an_unmounted_nas_fails_nothing(settings, cfg, store, script):
+    svc = make_service(settings, cfg, store, script, FakeClaude([]), lambda r: httpx.Response(500))
+    f = write_wav(month_dir(cfg) / f"auto-{epoch(datetime.now())}-+14105550142-101.wav")
+    scan(store, cfg, TZ, [month_dir(cfg).name], LIVE, cfg.stable_scans)
+    f.unlink()
+    month_dir(cfg).rmdir()
+    assert svc.fail_vanished() == 0
+
+
 def test_missing_nas_skips_the_scan(cfg, store, monkeypatch):
     import vetagent.calllog.watcher as w
 
@@ -328,6 +347,12 @@ def test_ambiguous_leg_is_never_guessed():
     assert grouping.pick_leg(job, legs)["linkedid"] == "b"
 
 
+def test_a_lone_unrelated_leg_is_not_joined():
+    job = {"call_direction": "inbound", "remote_number": "+14105550142", "extension": "101"}
+    assert grouping.pick_leg(job, [{"linkedid": "x", "callerid_num": "4435550199", "exten": "105"}]) is None
+    assert grouping.pick_leg(job, [{"linkedid": "y", "callerid_num": "+14105550142", "exten": "s"}])["linkedid"] == "y"
+
+
 # ---- retention and import ---------------------------------------------------------
 
 
@@ -342,6 +367,17 @@ async def test_old_transcripts_are_removed_and_not_redone(settings, cfg, store, 
     assert store.list_calls() == [] and store.search_ids("vomiting") == []
     scan(store, cfg, TZ, [month_dir(cfg).name], BACKFILL, 1)
     assert store.claim_next() is None
+
+
+def test_backfill_never_sends_what_retention_would_delete(cfg, store):
+    old = write_wav(month_dir(cfg) / f"auto-{epoch(datetime.now(timezone.utc) - timedelta(days=40))}-+14105550142-101.wav")
+    new = write_wav(month_dir(cfg) / f"auto-{epoch(datetime.now(timezone.utc) - timedelta(days=2))}-+14105550143-101.wav")
+    for p in (old, new):
+        age(p, 2 * 86400)
+    scan(store, cfg, TZ, [month_dir(cfg).name], BACKFILL, 1, keep_days=30)
+    jobs = store.jobs_by_paths([str(old), str(new)])
+    assert jobs[str(old)]["state"] == "skipped" and "keep_call_records_days" in jobs[str(old)]["last_error"]
+    assert jobs[str(new)]["state"] == "stable"
 
 
 def test_import_old_call_log(tmp_path, store):
@@ -372,6 +408,10 @@ def test_import_old_call_log(tmp_path, store):
     assert j["state"] == "done" and j["needs_summary"] == 0 and j["transcript_engine"] == "faster-whisper"
     assert store.search_ids("Cerenia") == [j["id"]]
     assert import_old(store, old, recordings="/mnt/recordings", transcripts=str(tdir))["already_there"] == 1
+    from vetagent.web.staffcalls import StaffCall
+
+    imported = StaffCall(f"job-{j['id']}", store.members(f"job-{j['id']}"), None, TZ)
+    assert imported.status == "no_summary" and imported.summary == "(no summary)"  # not "coming" forever
 
 
 # ---- portal ------------------------------------------------------------------------

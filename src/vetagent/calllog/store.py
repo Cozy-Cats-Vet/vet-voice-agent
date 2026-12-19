@@ -79,6 +79,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS transcripts_fts USING fts5(job_id UNINDEXED, 
 """
 
 TERMINAL = ("done", "failed", "skipped")
+# What the calls list needs from each leg: everything but the transcript itself, which can be large.
+LIST_COLUMNS = ("id, source_path, source_filename, remote_number, remote_number_digits, call_direction, extension,"
+                " call_started_at, duration_seconds, first_seen_at, state, attempt_count, last_error, linkedid,"
+                " needs_summary, updated_at")
 
 
 def group_key_of(row) -> str:
@@ -157,6 +161,9 @@ class CallLogStore:
     def mark_skipped(self, job_id: int, reason: str) -> None:
         self._write("UPDATE jobs SET state='skipped', last_error=?, needs_summary=0, updated_at=? WHERE id=?",
                     (reason, now_iso(), job_id))
+
+    def jobs_in_state(self, state: str) -> list[dict]:
+        return [dict(r) for r in self._rows(f"SELECT {LIST_COLUMNS} FROM jobs WHERE state=?", (state,))]
 
     # ---- transcription (worker) ---------------------------------------------------------
 
@@ -307,7 +314,8 @@ class CallLogStore:
         return s["attempt_count"] if s else 0
 
     def list_calls(self, *, since: str | None = None, until: str | None = None, q: str = "") -> list[dict]:
-        """Every call (group of legs) in the window, newest first, with its summary. For the portal's calls list."""
+        """Every call (group of legs) in the window, newest first, with its summary. For the portal's calls list,
+        so the legs carry no transcript text (members() has it)."""
         where, params = ["state!='skipped'"], []
         if since:
             where.append("COALESCE(call_started_at, first_seen_at) >= ?")
@@ -322,7 +330,7 @@ class CallLogStore:
             where.append(f"(id IN ({','.join('?' * len(ids))}) OR linkedid IN"
                          f" (SELECT linkedid FROM jobs WHERE id IN ({','.join('?' * len(ids))})))")
             params += ids + ids
-        rows = self._rows(f"SELECT * FROM jobs WHERE {' AND '.join(where)}", params)
+        rows = self._rows(f"SELECT {LIST_COLUMNS} FROM jobs WHERE {' AND '.join(where)}", params)
         groups: dict[str, list[dict]] = {}
         for r in rows:
             groups.setdefault(group_key_of(r), []).append(dict(r))

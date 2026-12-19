@@ -1,9 +1,9 @@
 """Join the recordings of one call (a transfer or park makes several) using the UCM's AMI Linkedid.
 
 Ported from call-log's call_grouping/. Each AMI Newchannel is a call leg; every leg of one original call
-shares a Linkedid. A recording is matched to the leg that started closest to its file-name time, within
-`group_window_s`; if several legs fit, the caller number or extension must single one out, otherwise the
-recording stays on its own (never a guess). Without AMI, every recording is its own call.
+shares a Linkedid. A recording is matched to a leg that started within `group_window_s` of its file-name time
+and agrees on the caller number or the extension; if those legs belong to more than one call, or none agree,
+the recording stays on its own (never a guess). Without AMI, every recording is its own call.
 """
 
 from __future__ import annotations
@@ -46,8 +46,8 @@ def _agrees(job: dict, leg: dict) -> bool:
 
 
 def pick_leg(job: dict, legs: list[dict]) -> dict | None:
-    if len(legs) == 1:
-        return legs[0]
+    """The leg this recording belongs to, or None. A leg must agree on the caller number or the extension, even
+    when it is the only one nearby: a lone leg is often another call (AMI missed this one's legs)."""
     agreeing = [leg for leg in legs if _agrees(job, leg)]
     linked = {leg["linkedid"] for leg in agreeing}
     return agreeing[0] if len(linked) == 1 else None

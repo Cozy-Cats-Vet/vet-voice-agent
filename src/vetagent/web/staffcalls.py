@@ -104,13 +104,17 @@ class StaffCall:
             return "pending"
         if states <= {"failed", "skipped"}:
             return "failed"
-        return "done" if self.data else "summarizing"
+        if self.data:
+            return "done"
+        # Waiting for Claude, or none coming: imported from the old call-log, or Claude gave up on it
+        return "summarizing" if any(leg.get("needs_summary") for leg in self.legs) else "no_summary"
 
     @property
     def summary(self) -> str:
         if self.data:
             return self.data.get("summary", "")
-        return {"pending": "(transcribing)", "failed": "(could not transcribe)"}.get(self.status, "(summary coming)")
+        return {"pending": "(transcribing)", "failed": "(could not transcribe)",
+                "no_summary": "(no summary)"}.get(self.status, "(summary coming)")
 
     @property
     def chips(self) -> list[tuple[str, str]]:
@@ -151,7 +155,10 @@ def _day_bounds(day_from: date | None, day_to: date | None, tz: ZoneInfo) -> tup
 def staff_calls(service: CallLogService, tz: ZoneInfo, agent_calls: list[CallRecord], *, q: str = "",
                 urgency: str = "", day_from: date | None = None, day_to: date | None = None) -> list[StaffCall]:
     since, until = _day_bounds(day_from, day_to, tz)
-    transferred = [c for c in agent_calls if c.outcome_kind == "transferred" and c.caller_number]
+    transferred: dict[str, list[CallRecord]] = {}
+    for c in agent_calls:
+        if c.outcome_kind == "transferred" and _last10(c.caller_number):
+            transferred.setdefault(_last10(c.caller_number), []).append(c)
     out = []
     for g in service.store.list_calls(since=since, until=until, q=q):
         call = StaffCall(g["group_key"], g["legs"], g["summary"], tz)
@@ -159,9 +166,9 @@ def staff_calls(service: CallLogService, tz: ZoneInfo, agent_calls: list[CallRec
             continue
         num = _last10(call.caller_number)
         if num and call.direction == "inbound":
-            for a in transferred:  # the agent's call started at most 15 minutes before this leg
+            for a in transferred.get(num, []):  # the agent's call started at most 15 minutes before this leg
                 gap = (call.started - a.started).total_seconds()
-                if _last10(a.caller_number) == num and -120 <= gap <= 900:
+                if -120 <= gap <= 900:
                     call.agent_call = a
                     break
         out.append(call)
