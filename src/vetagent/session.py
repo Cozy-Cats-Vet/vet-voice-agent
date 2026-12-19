@@ -337,8 +337,12 @@ class CallSession:
         self._degraded = True
         fb = self.script.fallbacks
         open_now = self.script.is_open()
-        self.state.add_action("fallback", reason=kind, clinic_open=open_now)
-        if open_now:
+        lunch = open_now and self.script.at_lunch()
+        self.state.add_action("fallback", reason=kind, clinic_open=open_now, lunch=lunch)
+        if lunch:  # nobody takes ordinary transfers at lunch: a fixed line, then a voice message
+            await self._speak_text(self.script.say(getattr(fb, f"{kind}_lunch")), protected=True)
+            await self._start_voice_message()
+        elif open_now:
             await self._speak_text(self.script.say(getattr(fb, f"{kind}_open")), protected=True)
             reason = "Assistant error" if kind == "trouble" else "Assistant could not handle the request"
             self.state.transfer = {"reason": reason, "urgency": self.state.urgency}
@@ -683,9 +687,18 @@ class CallSession:
         now = self.script.now()
         open_now = self.script.is_open(now)
         hours_today = self.script.clinic.hours.get(now.strftime("%A").lower(), "Closed")
+        holiday = self.script.holiday(now)
         status = f"open (today's hours {hours_today})" if open_now else f"closed (today's hours: {hours_today})"
         if _parse_hours(hours_today) is None:
             status = "closed today"
+        if holiday is not None:
+            status = f"closed all day today for {holiday.name or 'a holiday'}"
+        elif open_now and self.script.at_lunch(now):
+            m = self.script.messages
+            status = (f"open, but the team is on their lunch break until "
+                      f"{self.script.fill('{lunch_end}')}. Only emergencies are transferred now. For anything "
+                      "else (same-day problems, asking for a person), take a message and say the team will call "
+                      f"back \"{self.script.fill(m.callback_at_lunch)}\"")
         if not open_now:
             status += ". Nobody is there to take a transfer; offer to take a message instead"
         records = describe_clients(matches) if matches else "No client on file matches this caller ID."

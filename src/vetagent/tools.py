@@ -342,12 +342,17 @@ class ToolExecutor:
 
     def _same_day_instruction(self) -> str:
         """What to do with a same-day problem: transfer while open, urgent message when closed."""
-        if self.script.is_open() and not self.state.transfer_failed:
+        if self.script.is_open() and not self.script.at_lunch() and not self.state.transfer_failed:
             return ("Same-day problems go to staff while the clinic is open: say the same-day transfer sentence and "
                     "call transfer_to_staff with urgency same_day.")
-        why = "the transfer didn't go through" if self.state.transfer_failed else "the clinic is closed"
+        if self.state.transfer_failed:
+            why, when = "the transfer didn't go through", "as soon as possible"
+        elif self.script.is_open():  # lunch break
+            why, when = "the team is on their lunch break", self.script.say(self.script.messages.callback_at_lunch)
+        else:
+            why, when = "the clinic is closed", "as soon as possible"
         return (f"Because {why}, call take_message with urgency same_day, including the symptoms in the caller's "
-                "words, and tell them the team will call back as soon as possible. If the cat gets worse, they "
+                f"words, and tell them the team will call back {when}. If the cat gets worse, they "
                 "should go to the emergency hospital.")
 
     async def _t_request_appointment(self, args: dict) -> str:
@@ -447,6 +452,16 @@ class ToolExecutor:
                 line = self.script.say(self.script.fallbacks.staff_gone_home)
                 raise ToolRefused(f'Not transferred: the clinic is closed and nobody is there. Say: "{line}" If they '
                                   f"want to leave one, {how}.")
+        if self.script and urgency != "emergency" and self.script.at_lunch():
+            # Staff don't answer during lunch; only emergencies ring through.
+            self.state.note_urgency(urgency)
+            how = ("call record_voice_message" if self.script.messages.voice_messages else "take the message with "
+                   "take_message")
+            line = self.script.say(self.script.clinic.lunch_break.say_when_transfer_requested)
+            same_day = (" For a same-day problem, call take_message with urgency same_day and the symptoms in the "
+                        "caller's words." if self.state.urgency == "same_day" else "")
+            raise ToolRefused(f'Not transferred: the team is on their lunch break, and only emergencies are put '
+                              f'through. Say: "{line}" If they want to leave one, {how}.{same_day}')
         self.state.note_urgency(urgency)
         self.state.transfer = args
         return "Transferring now."

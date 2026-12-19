@@ -114,6 +114,9 @@ def check(text: str) -> CheckResult:
         er = script.emergency_response
         for line in (er.say_when_open, er.say_when_closed, er.say_when_transfer_fails):
             script.say(line)
+        script.say(script.messages.callback_at_lunch)
+        if script.clinic.lunch_break:
+            script.say(script.clinic.lunch_break.say_when_transfer_requested)
     except Exception as exc:  # a placeholder or section the code can't use
         r.errors.append(f"The script loads but can't be used: {exc}")
         return r

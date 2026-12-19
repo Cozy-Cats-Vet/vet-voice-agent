@@ -16,6 +16,16 @@ ROOT = Path(__file__).resolve().parent.parent
 
 @pytest.fixture
 def script():
+    s = load_script(ROOT / "config" / "script.yaml")
+    # Most tests pin "open" or "closed" by patching is_open; without this, a run between 12 and 1 on a weekday
+    # would also be at lunch by the real clock. Lunch tests use the real script via clinic_script.
+    s.clinic.lunch_break = None
+    return s
+
+
+@pytest.fixture
+def clinic_script():
+    """script.yaml exactly as written, lunch break included."""
     return load_script(ROOT / "config" / "script.yaml")
 
 

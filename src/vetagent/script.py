@@ -8,13 +8,13 @@ record, current time) goes into the conversation instead.
 from __future__ import annotations
 
 import re
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
 import yaml
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 
 # Everyday words for the same species, so "kitten" or "feline" counts as a cat.
@@ -42,6 +42,68 @@ class EmergencyHospital(BaseModel):
     hours: str = "open 24 hours"
 
 
+_HOLIDAY_RE = re.compile(r"^(?:(\d{4})-)?(\d{2})-(\d{2})$")
+
+
+class Holiday(BaseModel):
+    """A day the clinic is closed all day. "MM-DD" repeats every year; "YYYY-MM-DD" is that day only."""
+
+    date: str
+    name: str = ""
+
+    @field_validator("date", mode="before")
+    @classmethod
+    def _check_date(cls, v):
+        if isinstance(v, date):  # YAML reads an unquoted 2026-11-26 as a date
+            v = v.isoformat()
+        v = str(v).strip()
+        m = _HOLIDAY_RE.match(v)
+        if not m:
+            raise ValueError(f'"{v}" is not a date: use "12-25" (every year) or "2026-11-26" (that year only)')
+        year, month, day = m.groups()
+        try:
+            date(int(year or 2024), int(month), int(day))  # 2024 is a leap year, so "02-29" is allowed
+        except ValueError:
+            raise ValueError(f'"{v}" is not a real date') from None
+        return v
+
+    def matches(self, day: date) -> bool:
+        if len(self.date) == 10:
+            return self.date == day.isoformat()
+        return self.date == day.strftime("%m-%d")
+
+
+class LunchBreak(BaseModel):
+    """Staff don't answer the phone during lunch. Only emergencies are transferred; everything else is a message."""
+
+    start: str = "12:00 PM"
+    end: str = "1:00 PM"
+    # Spoken when a caller asks for a person (or a same-day transfer is due) during lunch. {lunch_end} is filled in.
+    say_when_transfer_requested: str = (
+        "Our team is on their lunch break right now, but I can take a message, and they'll call you back after "
+        "lunch, once we're back at {lunch_end}."
+    )
+
+    @field_validator("start", "end")
+    @classmethod
+    def _check_time(cls, v):
+        if not _TIME_RE.fullmatch(v.strip()):
+            raise ValueError(f'"{v}" is not a time like "12:00 PM"')
+        return v.strip()
+
+    @model_validator(mode="after")
+    def _start_before_end(self):
+        if self.start_time() >= self.end_time():
+            raise ValueError("the lunch break must end after it starts")
+        return self
+
+    def start_time(self) -> time:
+        return _to_time(*_TIME_RE.fullmatch(self.start).groups())
+
+    def end_time(self) -> time:
+        return _to_time(*_TIME_RE.fullmatch(self.end).groups())
+
+
 class Clinic(BaseModel):
     name: str
     agent_name: str = "Ava"
@@ -49,6 +111,8 @@ class Clinic(BaseModel):
     address: str = ""
     timezone: str = "America/New_York"
     hours: dict[str, str] = Field(default_factory=dict)
+    holidays: list[Holiday] = Field(default_factory=list)  # closed all day, like after hours
+    lunch_break: LunchBreak | None = None  # only emergencies are transferred during it
     emergency_referral: str = ""  # filled in from emergency_hospital when that is set
     emergency_hospital: EmergencyHospital | None = None
     services: list[str] = Field(default_factory=list)
@@ -133,6 +197,15 @@ class Fallbacks(BaseModel):
     nobody_available: str = (
         "I'm sorry, no one is available right now. If your cat needs urgent care, please call {er_name} at "
         "{er_phone}. Otherwise, please leave a message, and our team will call you back as soon as they can."
+    )
+    trouble_lunch: str = (
+        "I'm sorry, I'm having trouble on my end, and our team is on their lunch break. If your cat needs urgent "
+        "care, please call {er_name} at {er_phone}. Otherwise, please leave a message, and our team will call you "
+        "back after lunch, once we're back at {lunch_end}."
+    )
+    cant_help_lunch: str = (
+        "I'm sorry, I'm not able to help with that myself, and our team is on their lunch break. Please leave a "
+        "message, and they'll call you back after lunch, once we're back at {lunch_end}."
     )
     staff_gone_home: str = (
         "Our team has gone home for the day, but I can take a message, and they'll call you back after we open "
@@ -232,6 +305,7 @@ class Messages(BaseModel):
     # What to tell callers about when they'll hear back. Only these are promised; never a specific time.
     callback_when_open: str = "as soon as they can during office hours"
     callback_when_closed: str = "after we open {next_open}"
+    callback_at_lunch: str = "after lunch, once we're back at {lunch_end}"  # {lunch_end}: when the lunch break ends
 
     def mailbox_ids(self) -> list[str]:
         return [m.id for m in self.mailboxes]
@@ -328,6 +402,7 @@ class Script(BaseModel):
             "er_hours": h.hours,
             "er_phone": spell_digits(h.phone) if h.phone else "",
             "emergency_referral": self.clinic.emergency_referral,
+            "lunch_end": _spoken_time(self.clinic.lunch_break.end_time()) if self.clinic.lunch_break else "",
             **extra,
         }
         return template.format_map(_Default(values))
@@ -358,10 +433,12 @@ class Script(BaseModel):
 
     def next_open_phrase(self, at: datetime | None = None) -> str:
         at = at or self.now()
-        for days in range(0, 8):
+        if self.at_lunch(at):
+            return f"today at {_spoken_time(self.clinic.lunch_break.end_time())}"
+        for days in range(0, 8 + len(self.clinic.holidays)):
             day = at + timedelta(days=days)
             window = _parse_hours(self.clinic.hours.get(day.strftime("%A").lower(), ""))
-            if window is None:
+            if window is None or self.holiday(day) is not None:
                 continue
             start = window[0]
             if days == 0 and at.time() >= start:
@@ -382,14 +459,46 @@ class Script(BaseModel):
             out.append(f"clinic name or phone looks like sample data ({self.clinic.name}, {self.clinic.phone})")
         return out
 
-    def is_open(self, at: datetime | None = None) -> bool:
+    def holiday(self, at: datetime | date | None = None) -> Holiday | None:
+        """The holiday on this day, if the clinic has listed one."""
         at = at or self.now()
+        day = at.date() if isinstance(at, datetime) else at
+        return next((h for h in self.clinic.holidays if h.matches(day)), None)
+
+    def is_open(self, at: datetime | None = None) -> bool:
+        """Within today's opening hours, and not a holiday. The lunch break counts as open (emergencies are
+        still transferred); use at_lunch() for whether staff take other calls."""
+        at = at or self.now()
+        if self.holiday(at) is not None:
+            return False
         spec = self.clinic.hours.get(at.strftime("%A").lower(), "")
         window = _parse_hours(spec)
         if window is None:
             return False
         start, end = window
         return start <= at.time() < end
+
+    def lunch_window(self, at: datetime | None = None) -> tuple[time, time] | None:
+        """Today's lunch break, clipped to opening hours; None if there is none today (e.g. Saturday closes at noon)."""
+        at = at or self.now()
+        lb = self.clinic.lunch_break
+        hours = _parse_hours(self.clinic.hours.get(at.strftime("%A").lower(), ""))
+        if lb is None or hours is None or self.holiday(at) is not None:
+            return None
+        start, end = max(lb.start_time(), hours[0]), min(lb.end_time(), hours[1])
+        return (start, end) if start < end else None
+
+    def at_lunch(self, at: datetime | None = None) -> bool:
+        """Open, but the team is on their lunch break: only emergencies are transferred."""
+        at = at or self.now()
+        window = self.lunch_window(at)
+        return window is not None and self.is_open(at) and window[0] <= at.time() < window[1]
+
+    def status(self, at: datetime | None = None) -> Literal["open", "lunch", "closed"]:
+        at = at or self.now()
+        if not self.is_open(at):
+            return "closed"
+        return "lunch" if self.at_lunch(at) else "open"
 
     def flow_ids(self) -> list[str]:
         return [f.id for f in self.flows]
@@ -415,7 +524,9 @@ class Script(BaseModel):
             f'When you tell a caller someone will call them back, say the team will call "{m.callback_when_open}" '
             "while the clinic is open, or \""
             + m.callback_when_closed.replace("{next_open}", "<when the clinic next opens, from the call context>")
-            + '" when it is closed. Never promise any other time.\n'
+            + '" when it is closed'
+            + (f', or "{self.fill(m.callback_at_lunch)}" during the lunch break' if self.clinic.lunch_break else "")
+            + ". Never promise any other time.\n"
         )
         if m.voice_messages:
             text += (
@@ -450,6 +561,12 @@ class Script(BaseModel):
 
         info = [f"Name: {c.name}", f"Phone: {c.phone}", f"Address: {c.address}"]
         info.append("Hours: " + "; ".join(f"{d.title()} {h}" for d, h in c.hours.items()))
+        if c.holidays:
+            info.append("Closed all day on these holidays: " + "; ".join(
+                (f"{h.name} ({h.date})" if h.name else h.date) for h in c.holidays))
+        if c.lunch_break:
+            info.append(f"Lunch break: {c.lunch_break.start} to {c.lunch_break.end} on days the clinic is open "
+                        "then. During lunch only emergencies are transferred to staff; everything else is a message.")
         info.append(f"After-hours emergencies: {c.emergency_referral}")
         if c.species_seen:
             info.append("Species seen: " + ", ".join(c.species_seen))
@@ -505,8 +622,8 @@ class Script(BaseModel):
 
         out.append(
             "\n<emergencies>\nIf the caller describes anything at the emergency level, stop routine questions. "
-            "If the clinic is open, briefly say you're connecting them and call transfer_to_staff with urgency "
-            "\"emergency\". If the clinic is closed, give the after-hours emergency referral clearly, offer to "
+            "If the clinic is open (including the lunch break), briefly say you're connecting them and call "
+            "transfer_to_staff with urgency \"emergency\". If the clinic is closed, give the after-hours emergency referral clearly, offer to "
             "repeat it, and do not keep them on the line longer than needed.\n</emergencies>"
         )
 
@@ -617,8 +734,9 @@ def _parse_hours(spec: str) -> tuple[time, time] | None:
     if len(found) != 2:
         return None
 
-    def to_time(h: str, m: str, ampm: str) -> time:
-        hour = int(h) % 12 + (12 if ampm.lower() == "pm" else 0)
-        return time(hour, int(m or 0))
+    return _to_time(*found[0]), _to_time(*found[1])
 
-    return to_time(*found[0]), to_time(*found[1])
+
+def _to_time(h: str, m: str, ampm: str) -> time:
+    hour = int(h) % 12 + (12 if ampm.lower() == "pm" else 0)
+    return time(hour, int(m or 0))

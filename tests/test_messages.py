@@ -207,7 +207,8 @@ async def test_voice_messages_off(script, pims):
     assert err
 
 
-def test_prompt_and_tools_list_mailboxes(script):
+def test_prompt_and_tools_list_mailboxes(clinic_script):
+    script = clinic_script  # as written (the plain fixture drops the lunch break)
     tools = {t["name"]: t for t in tool_definitions(script)}
     assert tools["take_message"]["input_schema"]["properties"]["mailbox"]["enum"] == ["front_desk", "medical", "billing_records"]
     assert "mailbox" in tools["take_message"]["input_schema"]["required"]

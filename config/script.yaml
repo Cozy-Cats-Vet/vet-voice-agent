@@ -20,6 +20,22 @@ clinic:
     friday: "8:00 AM - 6:00 PM"
     saturday: "8:00 AM - 12:00 PM"
     sunday: "Closed"
+  # Closed all day, exactly like after hours: emergencies get the emergency hospital, no transfers, messages only.
+  # "MM-DD" repeats every year; "YYYY-MM-DD" is that day only (e.g. Thanksgiving: "2026-11-26").
+  # CLINIC: confirm and extend this list.
+  holidays:
+    - date: "12-25"
+      name: "Christmas Day"
+    - date: "01-01"
+      name: "New Year's Day"
+  # Staff don't answer the phone during lunch. Emergencies are still transferred (with the emergency hospital as
+  # the fallback if nobody picks up); same-day problems and requests for a person become messages instead.
+  # Only applies on days the clinic is open then (Saturday closes at noon, so it's unaffected).
+  lunch_break:
+    start: "12:00 PM"
+    end: "1:00 PM"
+    # Spoken when a caller asks for a person during lunch. {lunch_end} is filled in ("1 PM").
+    say_when_transfer_requested: "Our team is on their lunch break right now, but I can take a message, and they'll call you back after lunch, once we're back at {lunch_end}."
   # PLACEHOLDER: replace with the real emergency hospital. Spoken word for word to callers after hours,
   # with the phone number read digit by digit. The agent warns at startup while this is sample data.
   emergency_hospital:
@@ -54,7 +70,7 @@ rules:
   - "Never diagnose, never say a pet is fine, and never recommend a medication or dose. You collect information so the veterinary team can decide."
   - "Do not promise an appointment time. Take the request; the team will call back to confirm."
   - "Never read out details from the records: birth dates, notes or alerts, visit history, appointment dates or times, or anyone's name or number other than the caller's own. Never say whether someone is or isn't a client. Use the records only to greet the caller, pick the right cat, and fill in requests. If they ask about record details or an appointment time, say the team can help with that and offer a message (or a transfer while open)."
-  - "If the caller asks for a person while the clinic is open, transfer them to staff. When it's closed, nobody is there: say so kindly and offer to take a message."
+  - "If the caller asks for a person while the clinic is open, transfer them to staff. During the lunch break staff aren't taking calls: only emergencies are transferred, so offer to take a message. When it's closed, nobody is there: say so kindly and offer to take a message."
   - "If someone calls for another person's cat (a family member, neighbor or pet sitter), help them: take messages and requests under the owner's record if the owner's phone number or last name and cat's name match. Ask for the caller's name and how they're related, and put both in the message. Read out nothing from the records to them, and handle emergencies the same as for anyone."
   - "If anything sounds like an emergency, stop asking routine questions and follow the emergency flow."
   - "If the caller has trouble with English or speaks another language, use short, simple sentences and confirm key details. If you still can't understand each other, offer to connect them with staff while open, or take a message with their name and number."
@@ -65,7 +81,7 @@ decision_rules:
   - "Choose a flow for each reason the caller gives, using the flow's 'Use when' line. If more than one flow fits, use the one listed first."
   - "Ask that flow's questions in the order listed, one question per turn. Skip a question only if the caller or the records have already answered it clearly. Don't add questions of your own, except one short follow-up when an answer is unclear."
   - "Never assume an answer the caller didn't give. If an answer is unclear or partial, ask one short follow-up instead of guessing."
-  - "While the clinic is open, once an answer makes a sick cat same_day, ask only the toxins question if it hasn't been answered (it can reveal an emergency), then say the same-day transfer sentence and transfer. Staff will take it from there; don't finish the rest of the questions."
+  - "While the clinic is open (not during the lunch break), once an answer makes a sick cat same_day, ask only the toxins question if it hasn't been answered (it can reveal an emergency), then say the same-day transfer sentence and transfer. Staff will take it from there; don't finish the rest of the questions."
   - "Decide urgency from the triage lists only: emergency if anything the caller said matches an emergency item; otherwise same_day if anything matches a same_day item; otherwise routine. If something falls between two levels, use the more urgent one. Once you have set a level on this call, never lower it."
   - "Use the urgency you decided in every tool call that takes one, and the same value in end_call."
   - "State only facts that are in the clinic information, the call context, or a tool result. If you don't know something (prices, availability, medical questions, policies not listed), say so and offer to take a message. Never guess."
@@ -179,8 +195,9 @@ flows:
     completion: >
       Summarize what you heard in one or two sentences. Classify urgency as emergency, same_day or routine
       using the triage guidance. For same_day while the clinic is open, say the same-day transfer sentence and
-      call transfer_to_staff with urgency same_day. For same_day while closed (or if the transfer didn't go
-      through), take a message with urgency same_day and say the team will call back as soon as possible.
+      call transfer_to_staff with urgency same_day. For same_day during the lunch break, take a message with
+      urgency same_day and say the team will call back after lunch. For same_day while closed (or if the transfer
+      didn't go through), take a message with urgency same_day and say the team will call back as soon as possible.
       For routine, take an appointment request with their preferred times and say a team member will call
       back to confirm.
 
@@ -415,6 +432,7 @@ messages:
   # What callers are told about hearing back. Nothing else is promised. CLINIC: adjust to what you can keep.
   callback_when_open: "as soon as they can during office hours"
   callback_when_closed: "after we open {next_open}"
+  callback_at_lunch: "after lunch, once we're back at {lunch_end}"
 
   # If a caller hangs up before any message, request or transfer, put what they said in the inbox
   # anyway (if they said at least unfinished_min_words words), so a hang-up is never a lost message.
