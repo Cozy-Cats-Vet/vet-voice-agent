@@ -43,7 +43,7 @@ SECURITY_HEADERS = [
 CSP_NO_SCRIPTS = (b"content-security-policy", _CSP.format(scripts="'none'").encode())
 # Only the call-pop page runs script (its own file, for the live feed and notifications).
 CSP_OWN_SCRIPTS = (b"content-security-policy", _CSP.format(scripts="'self'").encode())
-SCRIPT_PAGES = {"/callpop"}
+SCRIPT_PAGES = {"/callpop", "/live"}
 
 
 class SecurityHeadersMiddleware:
@@ -145,6 +145,15 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
                       day_from=day_from.isoformat(), day_to=day_to.isoformat(),
                       per_day_svg=reports.calls_per_day_svg(rep_), per_hour_svg=reports.calls_by_hour_svg(rep_),
                       all_days_svg=reports.all_calls_per_day_svg(rep_) if rep_.staff else "")
+    live_file = settings.resolve(settings.live_status_file)
+
+    async def live_page(request: Request) -> Response:
+        return render(request, "live.html", read_state.all())
+
+    async def live_json(request: Request) -> Response:
+        from ..live import read_status
+
+        return JSONResponse(await asyncio.to_thread(read_status, live_file))
 
     async def index(request: Request) -> Response:
         p = request.query_params
@@ -361,6 +370,8 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         Route("/calls/{name}/messages/{index:int}/audio", message_audio),
         Route("/messages", inbox),
         Route("/reports", reports_page),
+        Route("/live", live_page),
+        Route("/live.json", live_json),
         Route("/messages/mark", mark, methods=["POST"]),
         Route("/calls/{name}/json", raw),
         Route("/calls/{name}/correction", correct, methods=["POST"]),

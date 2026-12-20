@@ -110,3 +110,8 @@ button.secondary { background:#fff; color:#22303f; border-color:#c9ced6; }
 h2.section { margin:1.6rem 0 .3rem; font-size:1.15rem; }
 table.compact td, table.compact th { padding:.35rem .6rem; } td.num { text-align:right; font-variant-numeric:tabular-nums; }
 section.card { margin-top:1rem; }
+.live-calls { width:100%; border-collapse:collapse; margin-top:.8rem; }
+.live-calls th, .live-calls td { text-align:left; padding:.4rem .6rem; border-bottom:1px solid #e5e7eb; }
+.live-calls td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.live-calls tr.ringing { background:var(--amber-bg); }
+.live-calls tr.emergency { background:var(--red-bg); }

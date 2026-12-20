@@ -185,9 +185,10 @@ async def test_same_day_request_while_open_says_transfer(script, pims):
 
 async def test_same_day_closed_or_after_failed_transfer_says_message(script, pims, monkeypatch):
     ex, state = await _matched_executor(script, pims)
-    state.transfer_failed = True
+    state.transfer_failed = True  # nobody answered while open: try again or an urgent message, the caller's choice
     text, err = await ex.run("request_appointment", SAME_DAY)
-    assert err and "the transfer didn't go through" in text and "take_message with urgency same_day" in text
+    assert err and "Nobody answered" in text and "transfer_to_staff with urgency same_day" in text
+    assert "take_message with urgency same_day" in text
     monkeypatch.setattr(Script, "now", lambda self: datetime(2026, 12, 20, 10, 0, tzinfo=ZoneInfo("America/New_York")))
     state.transfer_failed = False
     text, err = await ex.run("request_appointment", SAME_DAY)

@@ -394,6 +394,11 @@ class ToolExecutor:
         if self.script.is_open() and not self.script.at_lunch() and not self.state.transfer_failed:
             return ("Same-day problems go to staff while the clinic is open: say the same-day transfer sentence and "
                     "call transfer_to_staff with urgency same_day.")
+        if self.state.transfer_failed and self.script.is_open() and not self.script.at_lunch():
+            return ("Nobody answered the last transfer. Offer to try the team again (say the same-day transfer "
+                    "sentence and call transfer_to_staff with urgency same_day), or to take an urgent message: "
+                    "take_message with urgency same_day and the symptoms in the caller's words, and the team will "
+                    "call back as soon as possible.")
         if self.state.transfer_failed:
             why, when = "the transfer didn't go through", "as soon as possible"
         elif self.script.is_open():  # lunch break

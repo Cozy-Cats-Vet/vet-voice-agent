@@ -11,6 +11,13 @@ sip:
   realm: "*"                        # the UCM's digest realm (shown in its SIP settings); "*" accepts any
   local_port: 5062                 # UDP port this agent listens on
   transfer_target: "sip:6000@192.168.1.10"   # front desk / ring group for hand-offs
+  transfer_mode: "attended"        # attended: ring transfer_target first, hand over only if someone answers;
+                                   # blind: REFER straight away (the PBX decides what happens if nobody answers)
+  transfer_ring_s: 24              # attended: how long to ring before giving up (about four rings). Set the ring
+                                   # group's own timeout longer, with no voicemail failover before then.
+  transfer_announce: true          # attended: the desk phone shows the caller's name and urgency while it rings
+                                   # (needs the PBX to trust P-Asserted-Identity from this extension), and whoever
+                                   # answers hears one line (who, why) before the caller is connected
   max_concurrent_calls: 4
   log_level: 3                     # pjsip log level, 0-6
   min_external_digits: 10          # shorter caller IDs are PBX extensions (front desk, IVR), not the caller
@@ -82,6 +89,7 @@ pims:
 
 script: "config/script.yaml"
 call_log_dir: "logs/calls"         # JSON transcript + summary per call
+live_status_file: "logs/live_calls.json"   # the agent's current calls, read by the portal's Live page
 keep_call_records_days: 0           # delete call records and recordings older than this (0 = keep forever).
                                     # CLINIC: pick a period that fits your records policy.
 

@@ -65,7 +65,7 @@ If something falls between two levels, Ava must choose the more urgent one, and 
 ### Cancel or reschedule an appointment (added)
 *Used when* the caller wants to cancel, move or change an appointment that is already booked.
 **Asks:** only which cat. Ava never reads out or confirms the appointment's date or time; the caller says which one they mean.
-**Outcome:** a person handles every change. While open, Ava says *"Okay, I'll connect you with a member of our team now. One moment."* and transfers the call. At lunch, after hours, on holidays, or if nobody answers the transfer, Ava takes a message to the front desk with the cat, which appointment, cancel or move, and any days and times that would work instead, and says the team will call back. Ava never cancels or moves anything itself and doesn't offer new times on these calls.
+**Outcome:** a person handles every change. While open, Ava says *"Okay, I'll connect you with a member of our team now. One moment."* and transfers the call. At lunch, after hours, on holidays, or if nobody answers the transfer and the caller would rather not try again, Ava takes a message to the front desk with the cat, which appointment, cancel or move, and any days and times that would work instead, and says the team will call back. Ava never cancels or moves anything itself and doesn't offer new times on these calls.
 
 ### Routine appointment
 *Used for* wellness exams, vaccines, dental, rechecks, surgery consults, or any visit that isn't for a new problem.
@@ -101,11 +101,14 @@ Ava hands the call to the front desk (one phone extension or ring group, set in 
 
 **When the clinic is closed (after hours or on a holiday), Ava never transfers.** If a caller asks for a person it says: *"Our team has gone home for the day, but I can take a message, and they'll call you back after we open [next opening time]."*
 
-**If nobody picks up** (Ava waits about 15 seconds for the transfer to connect):
+**How a transfer works (changed).** Ava rings the front desk itself while the caller hears ringing, and hands the caller over only once someone picks up. It lets the front desk ring for about 24 seconds (about four rings). If nobody answers in that time, or the line is busy, the caller is still with Ava, never left ringing an empty desk.
+
+**Knowing which caller it is.** While the front desk rings, the phone shows the caller's name (or number if they aren't on file) and the urgency, for example "Ava: Dana Morales, same day". Whoever picks up first hears one short line from Ava before the caller is connected, for example *"Hi, it's Ava with a transfer: Dana Morales, same day. Miso vomiting since this morning. Connecting you now."* For an emergency it says *"This is an emergency"*. The portal's Live page also highlights the call that is being transferred.
+
+**If nobody picks up:**
 - *Emergency during the lunch break:* Ava says *"I'm sorry, I couldn't reach our team right now. I'll take an urgent message, and they'll call you back as soon as possible."* It then takes the message (marked as an emergency, to the medical team, with the cat's name, what is happening and a confirmed callback number) and ends the call. It does not send the caller to an emergency hospital at lunch. If alerts are switched on, an emergency alert goes out.
 - *Emergency* (open hours outside lunch): *"I'm sorry, I couldn't reach our team. Please take your cat to an emergency animal hospital right away. Our website has a list of the ones near us, at cozy cats dot vet slash emergencies. Again, that's cozy cats dot vet slash emergencies."* This sends the caller to an emergency hospital even though the clinic is open. Ava doesn't repeat it unless asked; once the caller says they're going, Ava says a short goodbye and ends the call so they can leave.
-- *Anything else:* Ava tells the caller nobody is available and takes a message (same-day urgency stays same-day).
-- What the phone system itself does with the ringing call during those 15 seconds depends on how the phone system is set up, and should be tested.
+- *Anything else:* Ava says the team didn't pick up and offers two choices: leave a message for a callback, or try the team again. The caller can ask to try again as many times as they like; each try rings the front desk again. A same-day problem stays same-day either way (an urgent message if they choose one).
 
 ## 6. Messages
 
@@ -184,11 +187,15 @@ flowchart TD
     SD -- Open --> TR2[Transfer to front desk]
     SD -- Lunch --> MSGL[Urgent message, callback after lunch]
     SD -- Closed or holiday --> MSGU[Urgent message, callback after opening]
-    TR2 -- Nobody answers --> MSGU
+    TR2 -- Nobody answers in about 24 s --> RT{Caller: message or try again?}
+    RT -- Try again --> TR2
+    RT -- Message --> MSGU
     CH --> CHO{Clinic open, not lunch?}
     CHO -- Yes --> TR3[Transfer to front desk]
     CHO -- No --> MSG
-    TR3 -- Nobody answers --> MSG
+    TR3 -- Nobody answers in about 24 s --> RT3{Caller: message or try again?}
+    RT3 -- Try again --> TR3
+    RT3 -- Message --> MSG
     TR3 -- Answered --> STAFF
     AP --> REQ[Appointment request or requested time, staff confirm]
     P --> MSG[Message to inbox]
@@ -214,7 +221,7 @@ flowchart TD
 5. **The emergency referral:** callers are sent to the list of emergency hospitals at cozycats.vet/emergencies, spoken as "cozy cats dot vet slash emergencies". Is that page kept up to date, is the wording right, and should Ava name one hospital instead (or as well) once you've checked the current voicemail?
 6. **Emergency when nobody answers:** outside lunch, the caller is sent to the emergency hospitals on the website; at lunch, they leave an urgent message instead (your rule: no emergency-hospital referral at lunch). Is that right, or should Ava try another extension or phone first?
 7. **Same-day after hours:** is a callback after opening acceptable (from Friday 5:30 PM this means Monday 8 AM), or should these callers be referred to the emergency hospital or an on-call person?
-8. **Which extension or ring group transfers go to**, and whether someone reliably answers within about 15 seconds, including emergency transfers during lunch.
+8. **Which extension or ring group transfers go to**, and whether someone reliably answers within about 24 seconds, including emergency transfers during lunch.
 9. **Holidays (added):** Christmas Day (December 25) and New Year's Day (January 1) are now closed all day, every year, handled like after hours. Please confirm these and add any others (e.g. Thanksgiving, July 4th, Memorial Day, Labor Day, or days the clinic closes early).
 10. **Lunch break (added):** 12:00 to 1:00 PM on weekdays. Emergencies still transfer; same-day problems and requests for a person become messages with a callback "after lunch, once we're back at 1 PM". Please confirm the times, that emergencies should ring through at lunch (and that someone will answer), the wording, and whether same-day callers should be transferred at lunch rather than wait.
 11. **Booking rules:** the four bookable visit types, the 2-hour minimum notice, 10-day window, 3 options, and the "never book" list.
@@ -239,9 +246,9 @@ flowchart TD
 3. **Speech recognition errors**: if the caller's words are misheard, both the phrase list and Ava can miss them.
 4. **Reassurance by tone**: Ava is told to be "warm and calm" and never to say a pet is fine, but a softened reply ("that sounds mild") is possible and could delay care.
 5. **Toxin exposure without clear ingestion** ("we have lilies and she was near them") isn't caught by the fixed list; and in a sick-cat call the toxin question comes last unless the call turns same-day first.
-6. **No path when staff are busy:** during open hours, an emergency transfer nobody answers within about 15 seconds sends the caller to the emergency hospital; a same-day transfer nobody answers becomes a message with no set callback time.
+6. **No path when staff are busy:** during open hours, an emergency transfer nobody answers within about 24 seconds sends the caller to the emergency hospital; when a same-day transfer isn't answered, the caller can try again or leave a message, which has no set callback time.
 7. **Same-day callers at lunch wait for a callback:** a caller at 12:05 with a cat that hasn't eaten for a day, or is peeing outside the box, is told the team will call back after 1 PM: nearly an hour with no one at the clinic aware of it unless someone checks the inbox or alerts are on. If the cat worsens in that hour, it only becomes an emergency transfer if the caller calls back.
-8. **Emergency transfers at lunch** depend on someone answering the phone during lunch. If nobody does within about 15 seconds, the caller leaves an urgent message and is not referred to an emergency hospital, so a cat in real danger waits for a callback unless someone sees the message or the alert at once.
+8. **Emergency transfers at lunch** depend on someone answering the phone during lunch. If nobody does within about 24 seconds, the caller leaves an urgent message and is not referred to an emergency hospital, so a cat in real danger waits for a callback unless someone sees the message or the alert at once.
 9. **Holidays not on the list are treated as normal days:** only Christmas Day and New Year's Day are listed, so on any other day the clinic closes, Ava tries to transfer callers to an empty clinic before giving the referral or taking a message.
 10. **Same-day problems after hours and on holidays wait until opening** unless the caller decides to go to the emergency hospital themselves.
 11. **After-hours emergencies are referral only:** no on-call vet, and alerts are off, so nobody at the clinic learns about the call until someone reads the inbox.
