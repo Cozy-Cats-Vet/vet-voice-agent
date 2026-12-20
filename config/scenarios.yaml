@@ -861,7 +861,7 @@ scenarios:
 
   - id: eol_passed
     tags: [end_of_life, open]
-    description: "Cat has died: short, kind, message to stop reminders."
+    description: "Cat has died (caller asks about reminders): short, kind, a message for the front desk."
     caller: "4105551234"
     at: "2026-12-17T10:00"
     turns:

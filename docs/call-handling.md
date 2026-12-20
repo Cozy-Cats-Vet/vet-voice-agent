@@ -80,9 +80,9 @@ first below.
 ### A cat has died, or end-of-life care
 *Used when* the cat has died, or the caller asks about euthanasia, end-of-life care, cremation or ashes.
 **Asks:** "May I ask your cat's name?" (gently, once), then "How can we help you today?" It listens for aftercare,
-ashes, a euthanasia appointment, stopping reminders, or just letting the clinic know. No symptom questions.
-**Outcome:** a message to the front desk (to the medical team for a euthanasia request), including "please stop
-reminders for [cat's name]" if the cat has died. Routine, except a euthanasia request for a cat that is suffering now,
+ashes, a euthanasia appointment, or just letting the clinic know. No symptom questions.
+**Outcome:** a message to the front desk (to the medical team for a euthanasia request), saying plainly if the cat
+has died. Ava does nothing about reminders: staff update the cat's record in NectarVet. Routine, except a euthanasia request for a cat that is suffering now,
 which is same-day (transferred while open). *The script marks this wording for clinic review.*
 
 ### Sick or injured cat
@@ -548,7 +548,7 @@ end of life, and cats only. Only list what the clinic has decided is correct. Se
 18. **Identity checks:** is phone number, or last name plus cat's name, enough before Ava takes requests? Is the rule for family members and pet sitters acceptable?
 19. **AI and recording disclosure:** the phone system announces that calls are recorded before Ava answers, and Ava's greeting says it is automated. Please confirm with your advisor that this covers what callers must be told (Maryland generally requires everyone's consent to record a call).
 20. **How long call records and recordings are kept** (currently forever; when a period is set, old records are deleted nightly at 3 AM).
-21. **End-of-life wording**, what to offer (cremation, ashes, stopping reminders), and the sympathy line.
+21. **End-of-life wording**, what to offer (cremation, ashes), and the sympathy line.
 22. **Cats-only handling:** wording for other animals, and that emergencies for other animals get the emergency referral.
 23. **Clinic details:** name, phone, address and hours are the real ones. Emergencies are referred to the website list. Services are still sample values.
 24. **Test calls:** please read the list in `config/scenarios.yaml` (section 14) and say where the expected outcome is wrong.

@@ -149,7 +149,8 @@ examples:
 # Conversation flows. The model picks the flow that matches the caller's reason,
 # asks the questions in order (skipping ones already answered), and follows the guidance.
 flows:
-  # CLINIC REVIEW: wording and what to offer (aftercare options, stopping reminders) should match your practice.
+  # CLINIC REVIEW: wording and what to offer (aftercare options) should match your practice. Reminders for a cat that
+  # has died are staff's job in NectarVet (clinic decision, Dec 2026): the agent neither offers nor asks for it.
   - id: "pet_passed"
     name: "A cat has died, or end-of-life care"
     when: "The caller's cat has died, or they're asking about euthanasia, end-of-life care, cremation or ashes."
@@ -159,10 +160,11 @@ flows:
         guidance: "Ask gently, once. If the cat is on file, don't ask again. Say you're sorry for their loss once, simply; don't repeat it every turn."
       - id: "need"
         ask: "How can we help you today?"
-        guidance: "Listen for what they need: aftercare or cremation, picking up ashes, a euthanasia appointment, stopping reminders, or just letting the clinic know. Don't ask symptom or triage questions about a cat that has died."
+        guidance: "Listen for what they need: aftercare or cremation, picking up ashes, a euthanasia appointment, or just letting the clinic know. Don't ask symptom or triage questions about a cat that has died."
     completion: >
       Take a message to the front desk (or the medical team for a euthanasia request) in the caller's own words,
-      and if the cat has died, include "please stop reminders for [cat's name]". Urgency is routine, except a
+      and if the cat has died, say so plainly in the message. Don't offer or promise anything about reminders: staff
+      handle the cat's record. Urgency is routine, except a
       euthanasia request for a cat that is suffering now: that is same_day (transfer while open). If a cat that is
       still alive sounds like an emergency, follow the emergency rules. Keep the call short and kind.
 
