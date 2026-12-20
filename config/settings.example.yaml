@@ -38,6 +38,8 @@ clef:
   model: "clef-flash"              # "clef" is larger and slower (~210 ms vs ~40 ms on Cloudflare's side)
   threshold: 0.7                   # p(emergency) that counts; 0.7 had no false alarms in the 58-case test
   use_urgency_choice: true         # also count Clef choosing "emergency" as the urgency
+  threshold_when_urgency_disagrees: 0.95  # when Clef's own urgency choice is same_day or routine, p must reach this
+                                   # (a live run scored "throwing up since this morning" 0.85 but same_day); null: off
   hold_reply_ms: 600               # hold the reply's first sentence this long for the check
   timeout_s: 3                     # after this the check is dropped; phrases and Claude still apply
   context_lines: 6                 # transcript lines sent with each check

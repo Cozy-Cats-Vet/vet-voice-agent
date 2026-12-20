@@ -113,6 +113,8 @@ async def test_no_flag_lets_the_call_go_on(settings, script, pims, fake_claude_f
 
     assert "which cat is the appointment for" in tts.spoken[-1]
     assert not control.transfers and session.state.red_flags == []
+    votes = [a for a in session.state.actions if a["kind"] == "clef_check"]
+    assert votes and votes[-1]["p_emergency"] == 0.05 and votes[-1]["flagged"] is False  # kept for review
     await session.finish()
 
 
@@ -171,3 +173,13 @@ async def test_phrase_list_still_wins_without_waiting_for_clef(settings, script,
 
     assert checker.sent == []  # the phrase list caught it first; Clef wasn't asked
     assert session.state.red_flags == ["gi_blood"] and control.transfers
+
+
+def test_urgency_choice_vetoes_a_middling_score():
+    # Live run, Dec 2026: "Biscuit has been throwing up since this morning" scored p=0.85 with urgency same_day.
+    v = ClefVerdict(0.85, "same_day", 100)
+    assert not v.is_emergency(0.7, True, 0.95)
+    assert v.is_emergency(0.7, True, None)  # rule off: the old behaviour
+    assert ClefVerdict(0.97, "same_day", 100).is_emergency(0.7, True, 0.95)
+    assert ClefVerdict(0.85, None, 100).is_emergency(0.7, True, 0.95)  # no urgency answer: plain threshold
+    assert ClefVerdict(0.5, "emergency", 100).is_emergency(0.7, True, 0.95)

@@ -222,3 +222,18 @@ async def test_nothing_in_window_says_request_appointment(pims, script, monkeypa
     state, ex = await known_caller(pims, script)
     text, err = await ex.run("find_slots", find_args())
     assert "request_appointment" in text and state.offered_slots == {}
+
+
+async def test_same_search_twice_says_offer_these(pims, script):
+    # Live run, Dec 2026: the identical search was repeated 8 to 11 times in one call.
+    state, ex = await known_caller(pims, script)
+    first, _ = await ex.run("find_slots", find_args(days=[], part_of_day="morning"))
+    again, err = await ex.run("find_slots", find_args(days=[], part_of_day="morning"))
+    assert not err and again.startswith("Same search as before") and "S1: " in again and "Offer these" in again
+    other, _ = await ex.run("find_slots", find_args(days=["tuesday"], part_of_day="morning"))
+    assert other.startswith("Open times") and "Tuesday" in other
+
+
+def test_days_is_required(script):
+    tools = {t["name"]: t for t in tool_definitions(script)}
+    assert "days" in tools["find_slots"]["input_schema"]["required"]

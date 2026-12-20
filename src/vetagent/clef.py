@@ -58,8 +58,15 @@ class ClefVerdict:
     urgency: str | None
     ms: float
 
-    def is_emergency(self, threshold: float, use_urgency_choice: bool) -> bool:
-        return self.p_emergency >= threshold or (use_urgency_choice and self.urgency == "emergency")
+    def is_emergency(self, threshold: float, use_urgency_choice: bool, disagree_threshold: float | None = None) -> bool:
+        """p at or above the threshold, or Clef's own urgency choice is "emergency". When that urgency choice says
+        same_day or routine, p has to reach disagree_threshold instead: on a live run, "he's been throwing up since
+        this morning" scored p=0.85 with urgency same_day, and the call was sent to the emergency line."""
+        if use_urgency_choice and self.urgency == "emergency":
+            return True
+        if disagree_threshold is not None and self.urgency in ("same_day", "routine"):
+            return self.p_emergency >= max(threshold, disagree_threshold)
+        return self.p_emergency >= threshold
 
 
 class ClefChecker:

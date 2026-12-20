@@ -275,11 +275,14 @@ def booking_tool_definitions(script: Script) -> list[dict]:
                     "days": {
                         "type": "array",
                         "items": {"type": "string", "enum": WEEKDAYS},
-                        "description": "Weekdays the caller prefers, if any.",
+                        "description": ("Weekdays the caller asked for, e.g. \"Tuesday or Wednesday\" -> "
+                                        "[\"tuesday\", \"wednesday\"]. Only those days are searched. Empty list "
+                                        "if they have no preference."),
                     },
                     "part_of_day": {"type": "string", "enum": list(PARTS_OF_DAY)},
                 },
-                "required": ["visit_type", "patient_id", "urgency", "part_of_day"],
+                # days is required: optional, it was left out and the same search was repeated 8-11 times a call.
+                "required": ["visit_type", "patient_id", "urgency", "days", "part_of_day"],
                 "additionalProperties": False,
             },
         },
@@ -324,6 +327,7 @@ class ToolExecutor:
         self.state = state
         self.script = script
         self._refusals: dict[tuple[str, str], int] = {}
+        self._last_search = ""
 
     async def run(self, name: str, args: dict[str, Any]) -> tuple[str, bool]:
         """Run a tool. Returns (result text, is_error)."""
@@ -559,6 +563,13 @@ class ToolExecutor:
 
     async def _t_find_slots(self, args: dict) -> str:
         btype, patient = self._guard(args["visit_type"], args["patient_id"], args.get("urgency", "routine"))
+        key = json.dumps(args, sort_keys=True, default=str)
+        if key == self._last_search and self.state.offered_slots:
+            times = "; ".join(f"{sid}: {spoken_time(o['slot'].start.astimezone(self.script.now().tzinfo))}"
+                              for sid, o in self.state.offered_slots.items())
+            return (f"Same search as before, same answer: {times}. Offer these to the caller now. Search again only "
+                    "with different days, part of day or dates that the caller asked for.")
+        self._last_search = key
         b = self.script.booking
         now = self.script.now()
         start = now + timedelta(minutes=b.min_lead_minutes)
