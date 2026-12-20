@@ -41,7 +41,8 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
   staff, outgoing calls by staff, staff time on the phone, follow-ups, a per-day chart by who handled each call and
   the summary outcomes of staff calls. A call the agent transferred and staff answered counts once; recordings with
   no outside number (desk to desk) are left out.
-- **Retention.** `keep_call_records_days` also clears staff-call transcripts and summaries, and recordings
+- **Retention.** `keep_call_records_days` also clears staff-call transcripts and summaries, in the portal's
+  nightly run at `prune_at` (the database overwrites deleted text on disk), and recordings
   already older than that are never sent to Deepgram, even inside `backfill_months`. Recordings on the NAS
   belong to the UCM and are never changed or deleted.
 

@@ -110,10 +110,14 @@ class CallLogService:
         self.store.requeue_retryable(self.cfg.max_attempts, self.cfg.retry_after_s)
         self.fail_vanished()
         self.store.prune_legs()
+
+    def prune_old(self) -> int:
+        """Clear staff-call transcripts and summaries older than keep_call_records_days (run nightly by the portal)."""
         removed = self.store.delete_older_than(self.settings.keep_call_records_days)
         if removed:
             log.info("removed transcripts of %d staff-call recordings older than %d days", removed,
                      self.settings.keep_call_records_days)
+        return removed
 
     def fail_vanished(self) -> int:
         """Recordings that disappeared from the NAS before they finished: the watcher only looks at files that are

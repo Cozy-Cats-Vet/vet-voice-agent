@@ -258,6 +258,7 @@ class Settings(BaseModel):
     call_log_dir: str = "logs/calls"
     live_status_file: str = "logs/live_calls.json"  # the agent's current calls, for the portal's Live page
     keep_call_records_days: int = 0  # 0 = keep forever; otherwise records and audio older than this are deleted
+    prune_at: str = Field("03:00", pattern=r"^([01]?\d|2[0-3]):[0-5]\d$")  # clinic time (HH:MM): the portal deletes old records then, daily
     base_dir: Path = Path(".")
 
     def resolve(self, path: str) -> Path:
