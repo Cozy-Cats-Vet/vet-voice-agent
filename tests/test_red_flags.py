@@ -74,6 +74,20 @@ MUST_MATCH = {
     "she had a fit": "seizure",
     # History in one clause, a current emergency in the next: still an emergency.
     "he got hit by a car last year and now he can't stand": "collapse",
+    # Blood after a gap of a few words still counts when nothing negates it.
+    "threw up this morning and there was blood": "gi_blood",
+    "puking with streaks of blood": "gi_blood",
+    # Owner-given human pain medicine (added with the scenario test bank, Dec 2026).
+    "I gave her a Tylenol last night": "toxin",
+    "I gave him half an Advil": "toxin",
+    # Found by the pre-merge review (Dec 2026): "not breathing" said other ways, and collapse phrased with "not".
+    "he is no longer breathing": "breathing",
+    "he doesn't seem to be breathing": "breathing",
+    "I don't think he's breathing": "breathing",
+    "my cat is not able to stand": "collapse",
+    "he's not responding": "collapse",
+    "she's not conscious": "collapse",
+    "he's not waking up": "collapse",
 }
 
 MUST_NOT_MATCH = [
@@ -97,6 +111,17 @@ MUST_NOT_MATCH = [
     "Last time she got hit by a car you guys saved her, I need her annual checkup.",
     "She used to have seizures when she was a kitten",
     "she drinks from the fountain then throws up a hairball once a month",
+    # The script's own sick-cat question asks about blood; "no blood" in the answer is not an emergency
+    # (found by the Sonnet vs Haiku benchmark, Dec 2026).
+    "He's thrown up three times, no blood, no diarrhea.",
+    "she threw up twice but no blood",
+    "vomiting, no blood in it",
+    "she's been vomiting, I haven't seen any blood",
+    "he threw up and I didn't see blood",
+    "I never gave her any Tylenol",
+    "the vet gave us gabapentin for her",
+    "he's not responding to the antibiotics",
+    "she's doing better and is able to stand now",
 ]
 
 

@@ -1,0 +1,81 @@
+# Unit tests on every pull request and push. The live scenario check (real Claude, paid) runs only when started by
+# hand: Actions > tests > Run workflow. See README "Automated checks".
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main, development]
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Runs per scenario"
+        default: "3"
+      tag:
+        description: "Only scenarios with this tag (empty: all)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e ".[dev,web]"
+      - run: pytest -q
+
+  scenarios:
+    # Costs real Claude usage (about $5-6 for the full bank x 3 on Sonnet 5.5), so it runs only by hand
+    # (workflow_dispatch), never on pushes or pull requests. Needs the ANTHROPIC_API_KEY repository secret;
+    # without it the job says so and passes. Always the mock PIMS; Clef stays off (settings.example.yaml).
+    if: github.event_name == 'workflow_dispatch'
+    needs: pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check for the API key
+        id: gate
+        env:
+          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          run=true
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::Scenario check skipped: add the ANTHROPIC_API_KEY repository secret to run it."
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v7
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: "3.13"
+          cache: pip
+      - if: steps.gate.outputs.run == 'true'
+        run: pip install -e ".[dev,web]"
+      - name: Replay the scenarios through Claude
+        if: steps.gate.outputs.run == 'true'
+        shell: bash   # -o pipefail, so a failing check isn't hidden by tee
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          RUNS: ${{ github.event.inputs.runs || '3' }}
+          TAG: ${{ github.event.inputs.tag || '' }}
+        run: |
+          cp config/settings.example.yaml config/settings.yaml
+          args="--runs $RUNS --fail-on expected"
+          if [ -n "$TAG" ]; then args="$args --tag $TAG"; fi
+          python -m vetagent consistency $args | tee scenario-report.txt
+      - name: Keep the report (transcripts of scripted calls only, no real callers)
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: scenario-report
+          path: |
+            scenario-report.txt
+            logs/consistency/
+          retention-days: 30

@@ -49,6 +49,7 @@ there is no seed. The API stops accepting them on every model from version 2026-
 config/script.yaml          what the agent says and asks: flows, questions, guidance, triage, red flags
 config/settings.example.yaml SIP, model, speech, NectarVet settings (copy to settings.yaml)
 config/mock_pims.yaml       fake clients/pets for testing without NectarVet
+config/scenarios.yaml       scripted calls for the consistency check (python -m vetagent consistency)
 src/vetagent/sip/agent.py   pjsua2 SIP user agent: registration, answer, audio bridge, blind transfer
 src/vetagent/sip/echo.py    no-cloud SIP smoke test (beep, echo, transfer)
 src/vetagent/callerid.py    caller ID from P-Asserted-Identity / Remote-Party-ID / From
@@ -65,6 +66,10 @@ src/vetagent/simulate.py    type-as-the-caller simulator
 src/vetagent/web/           staff portal: calls, messages, script editor, call pop and staff-call pages
 src/vetagent/callpop/       call pop: AMI watcher and caller lookup for the portal's /callpop page
 src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -> Claude summary (docs/calllog.md)
+src/vetagent/consistency.py replays config/scenarios.yaml through Claude and scores the decisions
+src/vetagent/review.py      after-call review of the agent's calls: checks in code plus a grade by Claude
+src/vetagent/drafts.py      scenario drafts, with personal details removed, from calls marked as wrong
+.github/workflows/tests.yml pytest on every PR and push; the scenario check only when started by hand
 ```
 
 ## Setup
@@ -142,7 +147,12 @@ until the number has been read back:
 - **Caller ID** (no number given): "Is four one zero, five five five, zero one four two the best number to reach you?"
 
 Claude calls the tool again with `callback_confirmed: true` after the caller agrees. The flag is only accepted for a number
-that was actually read back on this call. A call from an internal extension has no caller ID to offer, so Claude asks for a
+that was actually read back on this call: by the tool's sentence, the keypad read-back, or Claude saying the digits
+in its own words (any agent line holding the ten digits counts, unless it was interrupted), so the caller is never asked
+twice. `callback_number` and `callback_confirmed` are required fields in the tool schema: when they were optional,
+Claude left the flag out on every retry and the message was never recorded. A refused call repeated unchanged gets
+"You already made exactly this call..." in front of the refusal, so the model changes course instead of retrying until
+it runs out of tool rounds. A call from an internal extension has no caller ID to offer, so Claude asks for a
 number. The message record keeps `callback_confirmed`. Set `keypad.confirm_callback: false` to turn this off; the caller
 ID wording is `keypad.callback_caller_id_say`.
 
@@ -180,6 +190,8 @@ python -m vetagent lookup 4105550142       # check the PIMS lookup
 python -m vetagent nectarvet-note-types    # list NectarVet communication note types
 python -m vetagent nectarvet-appointment-types  # appointment type ids for booking.types
 python -m vetagent consistency --runs 5    # replay config/scenarios.yaml through Claude 5x each; compare decisions
+python -m vetagent review --days 7         # review the agent's past calls (checks in code + Claude)
+python -m vetagent draft-scenarios          # test-call drafts from calls staff marked as wrong (redacted)
 python -m vetagent test-alert after_hours   # post a test alert to the after-hours Chat space
 python -m vetagent web                     # call records page (serve it behind the reverse proxy)
 python -m vetagent calllog status          # staff calls: what is queued, failed or waiting for a summary
@@ -248,7 +260,8 @@ the client and pets, on the page and as desktop notifications. See [Call pop set
   their audio; with `callpop` on, a live feed of who is calling. An IP allowlist alone then isn't enough: set
   `web.allowed_hosts` to the page's own name (otherwise a web page a staff member opens could reach the portal
   through DNS rebinding), and add a sign-in at the proxy (basic auth, or the clinic's single sign-on), at least
-  for `/staff`. The portal logs a warning at start-up when either is on and `web.allowed_hosts` is empty.
+  for `/staff`. The portal logs a warning at start-up whenever `web.allowed_hosts` is empty: even without these, the
+  page shows transcripts and changes things (Script page, corrections, read marks).
 
 ### Script page (editing script.yaml)
 
@@ -422,6 +435,8 @@ exist), and the outcome is saved in the call log under `alerts`. Alerts never ho
 ```bash
 python -m vetagent consistency --runs 5                 # every scenario in config/scenarios.yaml
 python -m vetagent consistency --runs 10 --only sick_same_day
+python -m vetagent consistency --runs 3 --tag emergency  # only scenarios tagged emergency
+python -m vetagent consistency --runs 3 --fail-on expected  # exit 1 only when a scenario misses expectations
 ```
 
 Each scenario is a scripted call: caller ID, a fixed clinic time (so open/closed never depends on when you run it) and
@@ -435,14 +450,34 @@ NectarVet. For each scenario the report lists how often the runs agreed on each 
 - what was recorded for staff
 - red flags
 
-It also shows how often the runs matched the scenario's `expect` values. Wording isn't compared. The full JSON report with
-every transcript goes to `logs/consistency/`. The command exits non-zero if any scenario varied or missed an expectation,
-so it can run before each script change goes live.
+It also shows how often the runs matched the scenario's checks. Wording isn't compared. There are three kinds:
+- `expect`: the exact value of a decision (`urgency: same_day`, `requests: ["message:same_day"]`).
+- `includes`: items that must appear in a list field (`tools: [take_message]`: a message was really recorded).
+- `excludes`: values that must never appear (`outcome: [transferred]` on a closed day, `urgency: [emergency]` for a
+  calm answer, `tools: [find_slots]` for a new client).
 
-The ten starter scenarios cover booking, a same-day sick cat (transferred while open, an urgent message on Sunday), emergencies open and closed, a refill, a new client, a
-dog caller, a desk transfer with a keyed callback number, and a price question that must not be guessed. Only list in
-`expect` what the clinic has decided is correct. Each run costs about as much as a short call, so 9 scenarios × 5 runs is
-on the order of $1–2 (10 × 5 a bit more).
+Each scripted line counts as one whole utterance. If the agent is recording a voice message, the line ends it, as a
+real caller's pause would (the runner doesn't wait `end_silence_s`); before this, every later line went into one voice
+message. Lines after the call has ended are skipped, so a spare closing line at the end of a scenario costs nothing
+and keeps a run from stopping one question short.
+
+A broken `includes`/`excludes` rule shows as `*rule ... (in N of M runs)`. The full JSON report with every transcript
+goes to `logs/consistency/`. The command exits non-zero if any scenario varied or missed a check (`--fail-on any`, the
+default), or only when one missed a check (`--fail-on expected`, for automated runs where harmless differences such as
+the number of tool calls shouldn't fail the build).
+
+`config/scenarios.yaml` holds 59 scenarios, tagged so a group can be run alone (`--tag`): emergencies the phrase list
+catches (open, closed, lunch, Christmas, a failed transfer, a routine call that turns into one), emergencies only
+Claude or Clef can catch (`model_only`), calm answers that must not become emergencies ("no blood", past history,
+good news), same-day problems in every clinic state (open, lunch, Saturday, just after closing, Christmas, a transfer
+nobody answers), routine problems, booking and appointment requests (surgery, a new client, a cancellation), messages
+(records, billing, a withheld number, a pet sitter, two reasons in one call), general questions, asking for a person
+(open, lunch, closed), end of life, and cats only. Only list what the clinic has decided is correct.
+
+`pytest` also checks the bank for free: every scenario's expected red flags must match what the phrase list finds in
+its caller lines, so a red-flag edit that breaks a scenario fails before any Claude run. Each run costs about as much
+as a short call: the 11 original scenarios × 3 runs cost about $1 on Sonnet 5.5 (December 2026), so the full bank × 3
+is roughly $5–6.
 
 When a decision varies, read the transcripts. Then tighten the matching flow, triage item or decision rule, or move
 that decision into code.
@@ -454,7 +489,7 @@ Everything in `config/script.yaml` is plain text meant for clinic staff to edit:
 - `flows`: each flow has `when` (when it applies), ordered `questions` (`ask` plus optional `guidance`), and `completion` (what to do at the end). Add a flow by copying one.
 - `triage`: examples for each urgency level. The model uses these to classify the call.
 - `red_flags`: regular expressions checked in code before the model runs. A match triggers `emergency_response` immediately: transfer during open hours, or the ER referral after hours (configurable). Phrases about the past in the same clause ("had a seizure two years ago") don't count. `tests/test_red_flags.py` and the 58 lines in `bench/clef/cases.jsonl` must keep passing when you edit them.
-- Optional second emergency check: with `clef.enabled` in settings.yaml, every caller line is also scored by Cloudflare's Clef-flash decision model against the `triage.emergency` list, while Claude prepares its reply (about 200 ms). If it flags an emergency before the reply starts, the reply is dropped and `emergency_response` runs; if it flags one later, the emergency line follows the reply. If Cloudflare is slow or down, the call goes on with the phrases and Claude. Measured from the clinic: 23 of 25 test emergencies caught and no false alarms at the 0.7 threshold, against 9 of 25 for the original phrase list. See `bench/clef/README.md` to test it.
+- Optional second emergency check: with `clef.enabled` in settings.yaml, every caller line is also scored by Cloudflare's Clef-flash decision model against the `triage.emergency` list, while Claude prepares its reply (about 200 ms). If it flags an emergency before the reply starts, the reply is dropped and `emergency_response` runs; if it flags one later, the emergency line follows the reply. When Clef's own urgency choice says same_day, the score has to reach `threshold_when_urgency_disagrees` (0.95) instead: on a live scenario run, "he's been throwing up since this morning" scored 0.85 with urgency same_day and was sent to the emergency line. When it says routine, the score has to reach `threshold_when_urgency_routine` (0.99): "Are lilies poisonous to cats? I'm buying flowers for a friend" scored 0.96 with urgency routine and was transferred as an emergency. Lines that only close the call ("No, that's all. Thank you.", "bye") aren't sent to Clef at all, since it once flagged "No, that's all." at the end of a same-day call; a bare "yes" or "no" is still checked, because it can answer a triage question. Every vote (score, urgency, whether it flagged) is kept in the call record as a `clef_check` action, so false alarms and near misses can be reviewed. If Cloudflare is slow or down, the call goes on with the phrases and Claude. Measured from the clinic: 23 of 25 test emergencies caught and no false alarms at the 0.7 threshold, against 9 of 25 for the original phrase list. See `bench/clef/README.md` to test it.
 - `rules` and `style`: hard rules and how the agent should sound.
 - `decision_rules`: numbered steps the model follows to choose a flow, the question order, urgency (from the triage lists
   only; the more urgent level when in doubt; never lowered), and what to do when it doesn't know (say so, offer a
@@ -536,7 +571,8 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
   the after-hours referral, with the number read twice. It is still a PLACEHOLDER; `run` logs an error at startup while
   it or the clinic's own name and phone still look like sample data.
 - **If the emergency transfer fails**, the caller hears `emergency_response.say_when_transfer_fails` (where to go and
-  the number), not words improvised by the model.
+  the number), not words improvised by the model. The model is then told not to repeat it and to say goodbye and end
+  the call as soon as the caller says they're going: on a live run it kept repeating the referral instead.
 - **If Claude is down or declines a request**, the caller hears a fixed line from `fallbacks`. While open, they're
   transferred. While closed, or if that transfer fails too, they're asked to leave a voice message, which code records
   and files without the model, and the call ends politely. A caller is never left in silence.
@@ -569,19 +605,24 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
   the full transcript lives in the call record. Google Chat webhook URLs are never logged. Exception: with
   `pims.nectarvet.read_only` on, each skipped call note is logged in full (summary, requests and transcript), so
   protect and rotate those logs like the call records.
-- **Web page:** besides the reverse proxy, you can set `web.allowed_hosts` so the page answers only to its own name.
+- **Web page:** besides the reverse proxy, set `web.allowed_hosts` so the page answers only to its own name (the
+  portal warns at start-up while it is empty).
 - **Clef emergency check** (`clef`, off by default): the last few lines of what was said on the call (by default 6)
   go to Cloudflare Workers AI with each caller line. Cloudflare lists the model as zero data retention. No records
   data is sent.
 - **Staff calls** (`calllog`, off by default): recordings of calls staff answered go to Deepgram with model-training
   opt-out and card-number masking, and their transcripts (never audio) go to Claude for a summary. The portal then
   shows whole staff conversations, so keep it limited to clinic computers. See [docs/calllog.md](docs/calllog.md).
+- **Scenario drafts** from calls marked as wrong are redacted (numbers, emails, card dates, the client's and pets'
+  names) and written under `logs/`, never into the repository; a person checks each one before it becomes a test.
+- **After-call review** (`review`, off by default): with `use_claude` on, each agent call's transcript and actions
+  (as in the call record) go to Claude for a grade. No audio and no records data beyond what the call record holds.
 
 ## Booking (requests wait for staff approval)
 
 The agent can offer real open times and request one, but it never books outright. Each request is created in NectarVet with `addOnlineAppointment` and status `ONLINE_REQUESTED`, the same as NectarVet's own online-booking requests. Staff accept or move it, and the caller is told the time is *requested* and that the team will confirm.
 
-How it works on a call: the model calls `find_slots`, which returns up to 3 options (spread across days) with ids such as `S1`. The caller picks one, and the model calls `request_slot`. The request carries the chief complaint, the caller's other acceptable times, and a staff note saying it needs approval. The call note logged to NectarVet afterwards lists the request.
+How it works on a call: the model calls `find_slots`, which returns up to 3 options (spread across days) with ids such as `S1`. If nothing matches the days or times asked for, it returns the nearest open times instead and tells the model not to search again; an empty answer made the model search over and over in silence. `days` is a required field (an empty list means no preference), and the same search repeated unchanged gets "Same search as before, same answer" with the times to offer: with `days` optional, the model left it out and repeated one search 8 to 11 times a call. A third search before the caller speaks again isn't run either: it gets the last times back to offer (or, with none, is refused with "ask the caller or use request_appointment"), since a live run still searched 8 to 11 times in a row with slightly different filters. The caller picks one, and the model calls `request_slot`. The request carries the chief complaint, the caller's other acceptable times, and a staff note saying it needs approval. The call note logged to NectarVet afterwards lists the request.
 
 Safeguards, enforced in `tools.py` rather than left to the prompt:
 
@@ -606,27 +647,89 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 - whether NectarVet notifies the client when staff approve, or whether staff need to follow up
 - the appointment permissions the key needs
 
+## After-call review
+
+With `review.enabled`, the portal reviews each of the agent's calls about a minute after it ends
+(`src/vetagent/review.py`), in two parts:
+- **Checks in code** (free, nothing sent anywhere): an emergency without the emergency response or a transfer; an
+  emergency response while open with no transfer tried (unless the caller hung up first); a same-day call neither transferred nor left as a message; the
+  agent saying "I've passed your message" or "I've passed that request" with nothing recorded; the same refused tool
+  call three or more times; a call that ended before the agent finished.
+- **A grade by Claude** (`review.use_claude`, on by default): the transcript and the agent's actions go to Claude with
+  the script's `rules`, `decision_rules` and triage lists, and it returns findings as JSON (severity, the rule, the
+  words that show it, what should have happened) and the urgency the triage lists give. When that urgency differs from
+  the one recorded, a finding is added in code.
+
+The result is saved in the call record under `review`. A call with any high or medium finding shows a **Needs review**
+chip, the call list has a **Needs review** filter, and the call page has an **After-call review** card. To review past
+calls: `python -m vetagent review --days 7` (`--no-claude` for the checks in code only, `--force` to review again).
+
+**Cost.** Only the agent's own calls are graded, one Claude request each: about 3,000 to 6,000 input tokens (the rules,
+decision rules and triage lists, plus a typical transcript and action list) and up to about 800 output tokens. At
+Sonnet 5.5 prices ($2 / $10 per million input / output tokens, December 2026) that is roughly 1 to 2 cents a call.
+The clinic gets about 1,070 inbound calls a month (old call-log data, Aug and Dec 2026), so even if the agent took
+every one the review would cost about $10–20 a month; in practice the agent answers only the calls the front desk
+passes to it, so less. With `review.model: claude-haiku-5-5` ($0.10 / $0.50 per million) it is about a tenth of a
+cent a call, around $1 a month at most. With `review.use_claude: false` only the free checks in code run and nothing
+is sent anywhere. Long calls cost proportionally more (the transcript is most of the input).
+
+### Calls handled wrong become test calls
+
+Each call page has a **Was this call handled wrong?** form: staff pick the urgency it should have had and say what
+should have happened. The mark is saved in the call record under `correction` (and can be removed). Then:
+
+```bash
+python -m vetagent draft-scenarios            # every marked call; --days 30 for recent marks only
+```
+
+writes `logs/scenario-drafts/drafts-<time>.yaml`, one scenario draft per marked call: the caller's lines in order,
+the same weekday and clinic time moved to the scenario week (Dec 14–20, 2026), the mock client's number and names
+in place of the real ones, and `expect.urgency` from the mark. Before anything is written, runs of 7 or more digits
+(spoken or written: phone, card and account numbers) are replaced, emails and card expiry dates removed, and the
+client's and pets' names from the record swapped for the mock client's. Names the record doesn't hold (staff,
+family, other people) can't be caught reliably, so a person reads every line, rewords the turns so each answers the
+question the agent should ask next, checks the expectations, and only then copies the draft into
+`config/scenarios.yaml` (tag `from_real_call`). The drafts file stays out of git (`logs/` is ignored).
+
+## Automated checks
+
+`.github/workflows/tests.yml` runs on GitHub:
+- **`pytest`** on every pull request and every push to `main` and `development`. Free; no keys needed.
+- **The scenario check** (`consistency --runs 3 --fail-on expected`, real Claude, mock PIMS, Clef off) only when
+  started by hand (Actions > tests > Run workflow, with the runs per scenario and an optional tag). It never runs on
+  its own, so pushes and pull requests cost nothing; run it (or `python -m vetagent consistency` locally) after a
+  change to `config/script.yaml` or the agent code that makes decisions.
+  It needs the `ANTHROPIC_API_KEY` repository secret (Settings > Secrets and variables > Actions); without it the job
+  notes that it was skipped and passes. The text report and the JSON with every transcript are kept as the
+  `scenario-report` artifact for 30 days; they hold only scripted calls, never real callers. A full run costs about
+  $5–6 on Sonnet 5.5.
+
+Script edits made on the portal's Script page don't go through GitHub, so they aren't checked automatically: run
+`python -m vetagent consistency --runs 3` (or `--tag` for the part you changed) after a significant edit.
+
 ## What has been tested
 
-- **`pytest`: 392 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 477 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
-  - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
+  - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, and the startup warning for sample values.
   - **Red flags:** a must-match and a must-not-match list of cat phrasings (such as "he stopped breathing" matching
-    while "no straining in the litter box" doesn't), past history not firing, the 58 labeled lines in
+    while "no straining in the litter box" doesn't; "no longer breathing", "I don't think he's breathing", "not
+    able to stand" and "not responding" matching while "not responding to the antibiotics" doesn't), "no blood" after vomiting not firing, past history not firing, the 58 labeled lines in
     `bench/clef/cases.jsonl`, and cat words such as kitten, kitty and feline.
   - **Clef emergency check:** the Cloudflare request (account, token, the last lines of the call, the triage list) and
-    reply envelope, thresholds, off unless configured, a flag before the reply (reply dropped, emergency transfer), a
+    reply envelope, thresholds, its urgency choice vetoing a middling score (and a near-certain score needed when it says routine), goodbye lines not sent, every vote logged, off unless configured, a flag before the reply (reply dropped, emergency transfer), a
     flag after it (emergency line follows, history kept valid), a failed check ignored, and the phrase list going
     first without waiting for Clef.
   - **Caller ID and keypad:** SIP header parsing, internal-extension callers, the attended-transfer hand-over, only the
     PBX allowed to send calls, cleaned display names, keypad entry (`#`, digit count, timeout, `*` to start over with a
-    spoken prompt, read-back, too-short prompt, barge-in), callback read-back.
+    spoken prompt, read-back, too-short prompt, barge-in), callback read-back (including Claude's own read-back,
+    required fields, and a repeated refusal).
   - **Records and privacy:** lookups (phone, or last name with cat's name; a name alone refused; shared numbers name
     nobody), hidden record fields, new-client wording, the cats-only rules, record retention.
-  - **Booking:** every safeguard and the NectarVet slot and request calls.
+  - **Booking:** every safeguard, nearest times when nothing matches, a repeated search, a third search in one turn, and the NectarVet slot and request calls.
   - **Messages:** words and recording attached, ending by phrase, #, pause or silence, hang-ups, emergency words during
     a message, unfinished calls, mailboxes.
   - **Alerts:** office-hours and after-hours routes, rules, minimal mode, emergency alerts, retries, threading, the
@@ -636,9 +739,16 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
     check, records from two calls in the same second, and the Script page (check vs save, invalid YAML, repeated
     keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save).
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
-    consistency runner (scoring, pinned clock, starter scenarios valid).
+    consistency runner (scoring, pinned clock, includes/excludes rules, tags, a scripted line ending a voice message, the scenario bank's size and its red
+    flags matching the phrase list).
   - **Holidays and lunch:** closed all day on a holiday, next opening skips holidays, emergencies only at lunch, the
     lunch callback wording, and invalid dates or times refused (also on the Script page).
+  - **After-call review:** each check in code, the grading prompt and schema, saving findings (most severe first),
+    a failed grade, records skipped while fresh or reviewed, the background worker, and the portal's chip, filter and
+    card.
+  - **Calls marked as wrong:** the form (mark, remove, bad input, cross-site refused), redaction of card and phone
+    numbers (written and spoken), emails, expiry dates and names, the scenario week, and drafts that load as
+    scenarios with no personal details.
   - **Call pop:** AMI login and refused logins, a silent connection dropped, a bad event not dropping it, which AMI events pop (trunk or extension, one pop
     per call until hang-up, outbound never), the caller lookup arriving after the pop, the live page and its
     script policy, the test button's cross-site check, and a tab that falls behind reconnecting.

@@ -109,6 +109,8 @@ async def test_failed_emergency_transfer_gives_the_scripted_referral(settings, s
     # The model was told what the caller already heard, so it doesn't contradict it.
     note = claude.requests[0]["messages"]
     assert any("did not go through" in str(m.get("content")) for m in note)
+    # Live run, Dec 2026: the model repeated the referral and never hung up, so the note says when to end the call.
+    assert any("call end_call" in str(m.get("content")) and "Don't repeat it" in str(m.get("content")) for m in note)
 
 
 class LoudSink(FakeSink):
@@ -163,6 +165,7 @@ async def test_after_hours_context_says_nobody_can_take_a_transfer(settings, scr
 
 
 def test_sample_values_are_flagged(script):
+    script.clinic.name, script.clinic.phone = "Example Animal Hospital", "410-555-0100"
     warnings = script.placeholder_warnings()
     assert any("emergency_hospital" in w for w in warnings) and any("clinic name" in w for w in warnings)
     script.clinic.name, script.clinic.phone = "Whiskers Cat Clinic", "410-321-4567"

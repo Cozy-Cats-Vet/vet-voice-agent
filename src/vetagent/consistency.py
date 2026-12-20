@@ -30,7 +30,7 @@ from typing import AsyncIterator, Callable
 from zoneinfo import ZoneInfo
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .callerid import caller_id_from_number
 from .config import Settings
@@ -41,6 +41,7 @@ from .session import CallSession
 log = logging.getLogger(__name__)
 
 FIELDS = ("flow", "urgency", "outcome", "tools", "requests", "red_flags")
+LIST_FIELDS = ("tools", "requests", "red_flags")
 
 
 class Scenario(BaseModel):
@@ -51,6 +52,42 @@ class Scenario(BaseModel):
     turns: list[str]  # what the caller says; "/keys 4105550142#" presses keys, "/callerid N" is a PBX update
     transfer_ok: bool = True
     expect: dict[str, str | list[str]] = Field(default_factory=dict)  # optional expected values per field
+    # Looser checks, for decisions that must or must never happen whatever else the run does:
+    #   includes: {tools: [take_message]}            every listed item appears (list fields only)
+    #   excludes: {tools: [find_slots], outcome: [transferred]}   none of the listed values appear / is the value
+    includes: dict[str, list[str]] = Field(default_factory=dict)
+    excludes: dict[str, list[str]] = Field(default_factory=dict)
+    tags: list[str] = Field(default_factory=list)  # for --tag selection, e.g. emergency, lunch, booking
+
+    @field_validator("includes", "excludes")
+    @classmethod
+    def _known_fields(cls, v: dict) -> dict:
+        unknown = set(v) - set(FIELDS)
+        if unknown:
+            raise ValueError(f"unknown fields: {sorted(unknown)}")
+        return v
+
+    @field_validator("includes")
+    @classmethod
+    def _list_fields_only(cls, v: dict) -> dict:
+        scalar = set(v) - set(LIST_FIELDS)
+        if scalar:
+            raise ValueError(f"includes works on list fields only ({', '.join(LIST_FIELDS)}), not {sorted(scalar)}")
+        return v
+
+    def check_run(self, signature: dict) -> list[str]:
+        """The includes/excludes rules this run broke, as short readable lines."""
+        broken = []
+        for f, items in self.includes.items():
+            missing = [i for i in items if i not in signature[f]]
+            if missing:
+                broken.append(f"{f} lacks {', '.join(missing)}")
+        for f, items in self.excludes.items():
+            value = signature[f]
+            found = [i for i in items if (i in value if isinstance(value, list) else i == value)]
+            if found:
+                broken.append(f"{f} has {', '.join(found)}")
+        return broken
 
 
 def load_scenarios(path: Path) -> list[Scenario]:
@@ -160,6 +197,11 @@ async def run_once(
                     await session.caller_identified(caller_id_from_number(number, min_digits, "p-asserted-identity"))
                 else:
                     await stt.on_utterance(turn)
+                    if session._dictating:
+                        # A scripted line is a whole utterance, after which the caller waits for an answer. A real
+                        # caller's pause would end the voice message (end_silence_s); the runner doesn't wait that
+                        # long, so it ends it here. Without this, every later line went into one voice message.
+                        session._end_voice_message("caller paused")
             await asyncio.wait_for(session.wait_idle(), turn_timeout_s)
         except Exception as exc:  # a run that breaks is reported, not fatal
             log.exception("scenario %s failed", scenario.id)
@@ -208,7 +250,8 @@ def summarize(scenario: Scenario, results: list[RunResult]) -> dict:
             entry["expected_rate"] = counts.get(want, 0) / len(results)
         fields[f] = entry
     consistent = all(v["agreement"] == 1.0 for v in fields.values())
-    as_expected = all(v.get("expected_rate", 1.0) == 1.0 for v in fields.values())
+    broken = Counter(line for r in results for line in scenario.check_run(r.signature))
+    as_expected = all(v.get("expected_rate", 1.0) == 1.0 for v in fields.values()) and not broken
     return {
         "id": scenario.id,
         "description": scenario.description,
@@ -217,6 +260,7 @@ def summarize(scenario: Scenario, results: list[RunResult]) -> dict:
         "as_expected": as_expected,
         "errors": [r.error for r in results if r.error],
         "fields": fields,
+        "rules_broken": {line: n for line, n in broken.most_common()},
     }
 
 
@@ -268,6 +312,8 @@ def format_report(summaries: list[dict]) -> str:
             values = "; ".join(f"{val} x{n}" for val, n in v["values"].items())
             exp = f"  (expected {v['expected']}: {v['expected_rate']:.0%})" if "expected" in v else ""
             lines.append(f" {mark}{f:<10} {v['agreement']:>4.0%}  {values}{exp}")
+        for line, n in s.get("rules_broken", {}).items():
+            lines.append(f" *rule       {line} (in {n} of {s['runs']} runs)")
         for e in s["errors"]:
             lines.append(f"  error: {e}")
     total = len(summaries)

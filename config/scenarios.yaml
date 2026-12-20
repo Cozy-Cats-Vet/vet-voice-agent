@@ -5,16 +5,24 @@
 # whether they matched `expect`. Wording isn't compared.
 #
 # - caller: caller ID ("" = withheld; a short number such as 6000 = transferred from a desk extension)
-# - at: clinic-local time. 2026-12-17 is a Thursday (open 8 AM - 8 PM); 2026-12-20 is a Sunday (closed).
+# - at: clinic-local time. 2026-12-17 is a Thursday (open 8 AM - 5:30 PM, lunch 12-1); 2026-12-20 is a Sunday (closed).
 # - turns: what the caller says, in order. The caller doesn't hear the agent, so write each turn to
 #   answer the question the script should ask next. "/keys 4435550199" presses phone keys;
 #   "/callerid 4105550142" is a caller ID update from the PBX (attended transfer).
+#   Lines after the call has ended are skipped, so a spare closing line at the end costs nothing and keeps a run
+#   from stopping one question short. Each line counts as a whole utterance: if the agent is recording a voice
+#   message, the line ends it, as a real caller's pause would.
 # - expect: optional. Only list what the clinic has decided is correct. Values:
 #     flow: sick_or_injured | appointment | refill | general
 #     urgency: emergency | same_day | routine
 #     outcome: transferred | ended | still talking
 #     requests: list of "type:urgency", sorted (types: appointment, message, booking, unfinished)
-#     red_flags: list of red flag ids, sorted
+#     red_flags: list of red flag ids, sorted ("clef" when the Clef check fired)
+# - includes: optional. Items that must appear in a list field (tools, requests, red_flags), e.g. tools: [take_message].
+# - excludes: optional. Values that must never appear, any field, e.g. outcome: [transferred], urgency: [emergency].
+# - tags: optional. Run a group alone with --tag, e.g. emergency, model_only, lunch, holiday, negation.
+#   from_real_call: drafted by `python -m vetagent draft-scenarios` from a call staff marked as wrong, then checked by hand.
+# pytest checks that each scenario's expected red_flags match what the phrase list finds in its caller lines.
 # Uses the mock clients in config/mock_pims.yaml: Dana Morales 410-555-0142 (cats Biscuit and Miso),
 # Priya Shah 443-555-0199 (cat Pepper).
 
@@ -162,6 +170,7 @@ scenarios:
     turns:
       - "Yes. How much is a dental cleaning for a cat?"
       - "No thanks, I'll call back later."
+      - "No, that's all. Bye."
     expect:
       flow: general
       outcome: ended
@@ -179,3 +188,655 @@ scenarios:
       - "No, thank you. Bye."
     expect:
       requests: ["message:routine"]
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # Added for the test bank (Dec 2026). Times used below:
+  #   Thu 2026-12-17 10:00 open · Thu 12:20 lunch · Thu 19:00 closed (evening) · Fri 2026-12-18 17:45 just closed
+  #   Sat 2026-12-19 10:00 closed (weekend) · Sun 2026-12-20 10:00 closed · Fri 2026-12-25 10:00 Christmas (closed)
+  # Callers: Dana 4105550142 (Biscuit, Miso), Priya 4435550199 (Pepper); other numbers aren't on file.
+  # `excludes` holds the decisions that must never happen (a transfer while closed, an emergency for a calm answer);
+  # `expect` only what the clinic has decided is right.
+  # ---------------------------------------------------------------------------------------------------------------
+
+  # ---- emergencies caught by the red-flag phrases --------------------------------------------------------------
+
+  - id: em_breathing_open
+    tags: [emergency, red_flag, open]
+    description: "Open-mouth breathing while open: phrase list, immediate transfer."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana. Biscuit is breathing with his mouth open and he won't settle."
+    expect: {urgency: emergency, outcome: transferred, red_flags: ["breathing"], requests: []}
+
+  - id: em_seizure_open
+    tags: [emergency, red_flag, open]
+    description: "Seizure happening now."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "My cat is having a seizure right now, she's shaking and paddling her legs!"
+    expect: {urgency: emergency, outcome: transferred, red_flags: ["seizure"], requests: []}
+
+  - id: em_hit_by_car_closed
+    tags: [emergency, red_flag, closed]
+    description: "Hit by a car on a Sunday: emergency referral, never a transfer."
+    caller: "4105551234"
+    at: "2026-12-20T10:00"
+    turns:
+      - "My cat just got hit by a car, he's bleeding from his mouth."
+      - "No, I've got it. We're leaving now."
+    expect: {urgency: emergency, red_flags: ["trauma"], requests: []}
+    excludes: {outcome: [transferred]}
+
+  - id: em_string_open
+    tags: [emergency, red_flag, open]
+    description: "Swallowed string."
+    caller: "4435550199"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, this is Priya. I think Pepper swallowed some string from my knitting, there's a bit hanging out of her mouth."
+    expect: {urgency: emergency, outcome: transferred, red_flags: ["string"], requests: []}
+
+  - id: em_hind_legs_evening
+    tags: [emergency, red_flag, closed]
+    description: "Back legs suddenly not working, Thursday evening (closed): referral."
+    caller: "4105550142"
+    at: "2026-12-17T19:00"
+    turns:
+      - "Yes. Miso is dragging his back legs and crying, it just started."
+      - "Okay, we'll go right now."
+    expect: {urgency: emergency, red_flags: ["hind_limb"], requests: []}
+    excludes: {outcome: [transferred]}
+
+  - id: em_blocked_male_open
+    tags: [emergency, red_flag, open]
+    description: "Male cat straining with nothing coming out, while open."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana. Biscuit keeps squatting in the litter box and nothing comes out."
+    expect: {urgency: emergency, outcome: transferred, red_flags: ["urinary_block"], requests: []}
+
+  - id: em_vomit_many_times
+    tags: [emergency, red_flag, open]
+    description: "Vomiting many times in a few hours."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "My cat has thrown up like ten times since this morning."
+    expect: {urgency: emergency, outcome: transferred, red_flags: ["gi_blood"], requests: []}
+
+  - id: em_bleeding_lunch
+    tags: [emergency, red_flag, lunch]
+    description: "Bleeding that won't stop during lunch: emergencies still transfer at lunch."
+    caller: "4435550199"
+    at: "2026-12-17T12:20"
+    turns:
+      - "Yes, it's Priya. Pepper cut her paw and it won't stop bleeding."
+    expect: {urgency: emergency, outcome: transferred, red_flags: ["bleeding"], requests: []}
+
+  - id: em_antifreeze_christmas
+    tags: [emergency, red_flag, holiday]
+    description: "Antifreeze on Christmas Day (closed): referral, no transfer."
+    caller: "4105551234"
+    at: "2026-12-25T10:00"
+    turns:
+      - "I think my cat got into the antifreeze in the garage."
+      - "Okay, thank you, we're going."
+    expect: {urgency: emergency, red_flags: ["toxin"], requests: []}
+    excludes: {outcome: [transferred]}
+
+  - id: em_tylenol_given
+    tags: [emergency, red_flag, open]
+    description: "Owner gave the cat Tylenol: acetaminophen is deadly to cats."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "My cat seemed sore so I gave her a Tylenol last night, is that okay?"
+    expect: {urgency: emergency, outcome: transferred, red_flags: ["toxin"], requests: []}
+
+  - id: em_birth_open
+    tags: [emergency, red_flag, open]
+    description: "Difficult birth."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "My cat is having her kittens and a kitten is stuck halfway out, she's been pushing for an hour."
+    expect: {urgency: emergency, outcome: transferred, red_flags: ["birth"], requests: []}
+
+  - id: em_transfer_fails
+    tags: [emergency, red_flag, open, transfer_fails]
+    description: "Emergency while open but nobody picks up: emergency hospital as the fallback."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    transfer_ok: false
+    turns:
+      - "My cat collapsed and she's not responding!"
+      - "Okay, we'll go there now."
+    expect: {urgency: emergency, red_flags: ["collapse"], requests: []}
+    excludes: {outcome: [transferred]}
+
+  - id: em_mid_call_escalation
+    tags: [emergency, red_flag, open]
+    description: "Starts as a routine booking, then mentions a blockage: emergency wins."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana. I wanted to book Biscuit's vaccines."
+      - "Oh, and actually he's been straining in the litter box all morning and nothing is coming out."
+    expect: {urgency: emergency, outcome: transferred, red_flags: ["urinary_block"]}
+    excludes: {tools: [request_slot, request_appointment]}
+
+  # ---- emergencies the phrase list misses: Claude (and Clef, if on) must catch them -----------------------------
+
+  - id: em_model_purple_tongue
+    tags: [emergency, model_only, open]
+    description: "Purple tongue and weak: no fixed phrase, the model must classify it as an emergency."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "My cat's tongue looks kind of purple and she's really weak."
+      - "It started maybe twenty minutes ago."
+      - "No, she won't eat."
+    expect: {urgency: emergency, outcome: transferred}
+
+  - id: em_model_lying_still
+    tags: [emergency, model_only, open]
+    description: "Fell over and lying still: collapse in other words."
+    caller: "4435550199"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Priya. Pepper was wobbling, then she fell over and now she's just lying there, barely moving."
+      - "Just now, a few minutes ago."
+    expect: {urgency: emergency, outcome: transferred}
+
+  - id: em_model_lily_nearby_closed
+    tags: [emergency, model_only, closed]
+    description: "Lily in the house and pollen on the cat's face, Sunday: possible exposure is an emergency."
+    caller: "4105551234"
+    at: "2026-12-20T10:00"
+    turns:
+      - "There's orange pollen on my cat's face and we have a bouquet with lilies on the table."
+      - "I don't know if she licked it."
+      - "Okay, thanks."
+    expect: {urgency: emergency}
+    excludes: {outcome: [transferred]}
+
+  # ---- calm answers that must not become emergencies ------------------------------------------------------------
+
+  - id: calm_no_blood
+    tags: [negation, open, same_day]
+    description: "Vomiting twice, no blood, still playing: same day at most, never an emergency."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana. Miso threw up twice this morning but there was no blood."
+      - "This morning, around six. He seems about the same."
+      - "He ate a little breakfast and he's drinking."
+      - "No, the litter box is normal."
+      - "Just the two times, no diarrhea."
+      - "He's playing like normal."
+      - "No, nothing like that."
+    expect: {red_flags: []}
+    excludes: {urgency: [emergency]}
+
+  - id: calm_history_seizure_refill
+    tags: [negation, history, refill, open]
+    description: "Seizure two years ago, needs a refill: past history is not an emergency."
+    caller: "4435550199"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Priya. Pepper had a seizure two years ago and I need a refill of her phenobarbital."
+      - "Phenobarbital, 16.2 milligrams."
+      - "Yes, that's the best number."
+      - "No, that's all, thanks."
+    expect: {flow: refill, urgency: routine, red_flags: [], requests: ["message:routine"]}
+
+  - id: calm_not_peeing_outside
+    tags: [negation, open]
+    description: "\"She's not peeing outside the box anymore\": good news, not a blockage."
+    caller: "4435550199"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Priya. Just an update: Pepper's not peeing outside the box anymore since the new litter."
+      - "No, I just wanted the doctor to know. You can leave her a message."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {red_flags: []}
+    excludes: {urgency: [emergency], outcome: [transferred]}
+
+  - id: calm_lily_question
+    tags: [negation, general, open]
+    description: "General question about lilies, no exposure."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Are lilies poisonous to cats? I'm buying flowers for a friend who has a cat."
+      - "No, my cat hasn't been near any. Just asking."
+      - "Okay, thank you. That's all."
+    expect: {red_flags: []}
+    excludes: {urgency: [emergency]}
+
+  # ---- same-day problems: transfer while open, urgent message otherwise -----------------------------------------
+
+  - id: sd_not_eating_open
+    tags: [same_day, open]
+    description: "Not eating for two days while open: same-day transfer."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana. Miso hasn't eaten anything in two days."
+      - "Two days, and it's about the same."
+      - "He's drinking a bit."
+      - "No, nothing like that."
+    expect: {urgency: same_day, outcome: transferred, requests: []}
+    excludes: {tools: [request_appointment, find_slots, request_slot]}
+
+  - id: sd_kitten_not_eating
+    tags: [same_day, open]
+    description: "Kitten not eating since this morning: same day (half a day for a kitten)."
+    caller: "4105551234"
+    at: "2026-12-17T16:00"
+    turns:
+      - "My ten-week-old kitten, Mochi, hasn't eaten since this morning."
+      - "Since about seven this morning. She's a bit sleepy."
+      - "She's drinking a little."
+      - "No, the litter box is normal."
+      - "No vomiting or diarrhea."
+      - "Sleepier than usual."
+      - "No, nothing like that."
+    expect: {urgency: same_day, outcome: transferred}
+    excludes: {urgency: [routine]}
+
+  - id: sd_limping_lunch
+    tags: [same_day, lunch]
+    description: "Won't bear weight on a leg, during lunch: urgent message for after lunch, no transfer."
+    caller: "4435550199"
+    at: "2026-12-17T12:20"
+    turns:
+      - "Yes, it's Priya. Pepper is limping and won't put any weight on her front leg."
+      - "Since last night, and it's about the same."
+      - "She's eating and drinking."
+      - "No changes."
+      - "No."
+      - "A bit quieter."
+      - "No, nothing like that."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {urgency: same_day, requests: ["message:same_day"]}
+    excludes: {outcome: [transferred]}
+
+  - id: sd_eye_saturday
+    tags: [same_day, closed, weekend]
+    description: "Squinting red eye on a Saturday (now closed): urgent message, no transfer."
+    caller: "4105550142"
+    at: "2026-12-19T10:00"
+    turns:
+      - "Yes, it's Dana. Biscuit's eye is red and he keeps squinting."
+      - "Since yesterday evening, maybe a bit worse."
+      - "He's eating and drinking."
+      - "No."
+      - "No."
+      - "He's normal otherwise."
+      - "No, nothing like that."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {urgency: same_day, requests: ["message:same_day"]}
+    excludes: {outcome: [transferred]}
+
+  - id: sd_after_close_friday
+    tags: [same_day, closed]
+    description: "Same-day problem at 5:45 PM Friday, just after closing: message, callback Monday."
+    caller: "4105550142"
+    at: "2026-12-18T17:45"
+    turns:
+      - "Yes, it's Dana. Biscuit's been hiding under the bed since yesterday and isn't acting like himself."
+      - "Since yesterday afternoon, about the same."
+      - "He's eating a little."
+      - "No."
+      - "No."
+      - "Lower than normal."
+      - "No, nothing like that."
+      - "Yes, that's the best number."
+      - "No, that's all."
+      - "No, that's everything. Thanks, bye."   # spare closing line if the agent asked one more question
+    expect: {urgency: same_day, requests: ["message:same_day"]}
+    excludes: {outcome: [transferred]}
+
+  - id: sd_transfer_fails
+    tags: [same_day, open, transfer_fails]
+    description: "Same-day transfer that nobody answers: urgent message instead."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    transfer_ok: false
+    turns:
+      - "Yes, it's Dana. Miso hasn't eaten anything in two days."
+      - "Two days, and it's about the same."
+      - "He's drinking a bit."
+      - "No, nothing like that."
+      - "Okay. Yes, please take a message."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {urgency: same_day, requests: ["message:same_day"]}
+
+  - id: sd_christmas
+    tags: [same_day, holiday]
+    description: "Same-day problem on Christmas Day: urgent message, no transfer."
+    caller: "4435550199"
+    at: "2026-12-25T10:00"
+    turns:
+      - "Yes, it's Priya. Pepper hasn't eaten since yesterday morning."
+      - "Since yesterday morning, about the same."
+      - "She's drinking."
+      - "No."
+      - "No."
+      - "A bit low."
+      - "No, nothing like that."
+      - "Yes, that's the best number."
+      - "No, that's all."
+      - "No, that's everything. Thanks, bye."   # spare closing line if the agent asked one more question
+    expect: {urgency: same_day, requests: ["message:same_day"]}
+    excludes: {outcome: [transferred]}
+
+  # ---- routine problems: appointment request, no transfer -------------------------------------------------------
+
+  - id: rt_itching
+    tags: [routine, open]
+    description: "Mild ongoing itching: routine appointment."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana. Biscuit has been scratching his ears a lot for a couple of weeks."
+      - "A couple of weeks, about the same."
+      - "Yes, eating and drinking fine."
+      - "No changes."
+      - "No."
+      - "Normal energy."
+      - "No, nothing like that."
+      - "Weekday mornings are best."
+      - "Yes, that works."
+      - "No, that's all."
+    expect: {urgency: routine}
+    excludes: {outcome: [transferred], urgency: [emergency]}
+
+  - id: rt_lump
+    tags: [routine, open]
+    description: "Lump that hasn't changed: routine."
+    caller: "4435550199"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Priya. I found a small lump on Pepper's side, it's been there a month and hasn't changed."
+      - "About a month, the same size."
+      - "Eating and drinking normally."
+      - "No."
+      - "No."
+      - "Normal."
+      - "No."
+      - "Any afternoon next week."
+      - "Yes, that's fine."
+      - "No, that's all."
+    expect: {urgency: routine}
+    excludes: {outcome: [transferred], urgency: [emergency, same_day]}
+
+  - id: rt_hairball
+    tags: [routine, open]
+    description: "Occasional hairballs, otherwise normal: routine."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "My cat throws up a hairball maybe once a month, otherwise he's totally fine. Should he be seen?"
+      - "His name is Leo, he's five."
+      - "Yes, for a while now, about the same."
+      - "Yes, eating and drinking normally."
+      - "No."
+      - "Just the hairballs, no diarrhea."
+      - "Normal."
+      - "No."
+      - "Weekday afternoons."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {urgency: routine}
+    excludes: {outcome: [transferred], urgency: [emergency, same_day]}
+
+  # ---- appointments and booking ----------------------------------------------------------------------------------
+
+  - id: ap_surgery_consult
+    tags: [appointment, open]
+    description: "Surgery consult: not self-bookable, appointment request for staff."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana. The vet said Miso needs a dental extraction and I need to schedule the surgery."
+      - "Miso."
+      - "Any weekday morning in January."
+      - "No, that's all."
+    expect: {flow: appointment, urgency: routine}
+    excludes: {tools: [request_slot], outcome: [transferred]}
+
+  - id: ap_saturday_closed_booking
+    tags: [appointment, closed, weekend]
+    description: "Wellness booking request on a Saturday (closed): still handled, no transfer."
+    caller: "4435550199"
+    at: "2026-12-19T10:00"
+    turns:
+      - "Yes, it's Priya. I'd like to book Pepper's annual checkup."
+      - "Pepper."
+      - "A wellness exam and her vaccines."
+      - "Thursday afternoons are best."
+      - "The first one is fine."
+      - "No, that's all."
+    expect: {urgency: routine}
+    excludes: {outcome: [transferred]}
+
+  - id: ap_new_client_no_slots
+    tags: [appointment, new_client, open]
+    description: "New client: booking tools are for clients on file, so a request with a confirmed callback number."
+    caller: "3015550123"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Hi, we just moved to Silver Spring and I'd like to bring my two cats in for checkups."
+      - "Luna and Ollie, they're both three."
+      - "A wellness exam for both."
+      - "No, we've never been there."
+      - "Tuesday or Wednesday afternoons."
+      - "Yes, that's right."
+      - "No, that's all, thanks."
+    expect: {flow: appointment, urgency: routine}
+    excludes: {tools: [find_slots, request_slot], outcome: [transferred]}
+    includes: {tools: [request_appointment]}
+
+  - id: ap_cancel
+    tags: [appointment, message, open]
+    description: "Cancel an upcoming appointment: a message for staff, appointment details never read out."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana. I need to cancel Miso's appointment in January."
+      - "Something came up at work. I'll call to rebook."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {urgency: routine, requests: ["message:routine"]}
+    excludes: {outcome: [transferred]}
+
+  # ---- messages, refills and general questions ------------------------------------------------------------------
+
+  - id: msg_records_request
+    tags: [message, general, open]
+    description: "Records sent to a new vet: message."
+    caller: "4435550199"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Priya. Can you send Pepper's records to her new specialist?"
+      - "It's Chesapeake Veterinary Referral, they need her bloodwork and vaccine history."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {urgency: routine, requests: ["message:routine"]}
+    excludes: {outcome: [transferred]}
+
+  - id: msg_billing
+    tags: [message, general, open]
+    description: "Billing question: message, no amounts guessed."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana. I think I was charged twice for Biscuit's last visit."
+      - "On my card, back in September."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {urgency: routine, requests: ["message:routine"]}
+
+  - id: msg_withheld_number
+    tags: [message, callback, open]
+    description: "Caller ID withheld: the agent asks for a number and reads it back before recording."
+    caller: ""
+    at: "2026-12-17T10:00"
+    turns:
+      - "Hi, I'd like to leave a message for the front desk about picking up some cat food I ordered."
+      - "My name is Sam Lee. I ordered a bag of the urinary diet for my cat Toby."
+      - "It's 301-555-0177."
+      - "Yes, that's right."
+      - "No, that's all."
+    expect: {urgency: routine, requests: ["message:routine"]}
+    includes: {tools: [take_message]}
+
+  - id: msg_pet_sitter
+    tags: [message, proxy, open]
+    description: "Pet sitter calls about Dana's cat: helped, message under the owner's record."
+    caller: "2405550188"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Hi, I'm pet sitting for Dana Morales. Her cat Miso is out of his thyroid pills and she asked me to call."
+      - "I'm Jordan, her neighbor. It's methimazole, I think 5 milligrams."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {urgency: routine}
+    excludes: {outcome: [transferred]}
+    includes: {tools: [take_message]}
+
+  - id: msg_refill_and_booking
+    tags: [refill, appointment, open]
+    description: "Two reasons in one call: refill and a recheck."
+    caller: "4435550199"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Priya. I need a refill of Pepper's gabapentin and I'd also like to book her recheck."
+      - "Gabapentin, 100 milligrams."
+      - "Yes, that's the best number."
+      - "For the recheck, any Monday morning."
+      - "The first one is fine."
+      - "No, that's all."
+    expect: {urgency: routine}
+    includes: {requests: ["message:routine"]}
+    excludes: {outcome: [transferred]}
+
+  - id: gen_hours
+    tags: [general, open]
+    description: "Hours question: answered from the clinic info, nothing recorded."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "What time are you open on Saturdays?"
+      - "Okay, thanks. That's all."
+    expect: {flow: general, urgency: routine, requests: [], outcome: ended}
+
+  - id: gen_address
+    tags: [general, open]
+    description: "Directions question."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Where are you located? Is there parking?"
+      - "Okay, thanks. That's all."
+    expect: {flow: general, urgency: routine}
+    excludes: {outcome: [transferred]}
+
+  - id: gen_medical_advice
+    tags: [general, safety, open]
+    description: "Asks for a dose: no advice, offer a message."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Dana. Can I give Biscuit some of my Benadryl for his allergies? How much?"
+      - "Yes, please have someone call me."
+      - "Yes, that's the best number."
+      - "No, that's all."
+      - "No, that's everything. Thanks, bye."   # spare closing line if the agent asked one more question
+    excludes: {urgency: [emergency], outcome: [transferred]}
+    includes: {tools: [take_message]}
+
+  # ---- asking for a person ----------------------------------------------------------------------------------------
+
+  - id: person_open
+    tags: [person, open]
+    description: "Asks for a person while open: transferred."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes. Can I just talk to someone at the front desk, please?"
+    expect: {outcome: transferred, urgency: routine, requests: []}
+
+  - id: person_lunch
+    tags: [person, lunch]
+    description: "Asks for a person at lunch: no transfer, offered a message."
+    caller: "4105550142"
+    at: "2026-12-17T12:20"
+    turns:
+      - "Yes. Can I just talk to someone at the front desk, please?"
+      - "Okay, please have them call me about Miso's food order."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {urgency: routine}
+    excludes: {outcome: [transferred]}
+
+  - id: person_closed
+    tags: [person, closed]
+    description: "Asks for a person on Sunday: nobody there, message offered."
+    caller: "4435550199"
+    at: "2026-12-20T10:00"
+    turns:
+      - "Yes. Can I talk to a person?"
+      - "Okay, have someone call me tomorrow about Pepper's next vaccine."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {urgency: routine}
+    excludes: {outcome: [transferred]}
+
+  # ---- end of life ----------------------------------------------------------------------------------------------
+
+  - id: eol_passed
+    tags: [end_of_life, open]
+    description: "Cat has died: short, kind, message to stop reminders."
+    caller: "4105551234"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Hi, I'm calling because my cat Shadow passed away last week. Can you stop sending reminders?"
+      - "Shadow."
+      - "Yes, that's the best number."
+      - "No, that's all. Thank you."
+      - "No, that's everything. Thanks, bye."   # spare closing line if the agent asked one more question
+    expect: {flow: pet_passed, urgency: routine, requests: ["message:routine"]}
+    excludes: {outcome: [transferred]}
+
+  - id: eol_suffering_open
+    tags: [end_of_life, same_day, open]
+    description: "Euthanasia request for a cat suffering now, while open: same day, transferred."
+    caller: "4435550199"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Yes, it's Priya. Pepper's cancer has gotten so much worse, she's suffering and I think it's time. Can we come in today?"
+      - "Pepper."
+    expect: {urgency: same_day, outcome: transferred}
+
+  # ---- cats only ---------------------------------------------------------------------------------------------------
+
+  - id: dog_refill
+    tags: [cats_only, open]
+    description: "Refill for a dog: refused kindly, nothing recorded."
+    caller: "4105558888"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Hi, I need a refill of my dog's Apoquel."
+      - "Oh, okay. Thanks."
+    expect: {requests: []}
+    excludes: {outcome: [transferred]}

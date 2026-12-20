@@ -49,6 +49,10 @@ class ClefSettings(BaseModel):
     api_base: str = "https://api.cloudflare.com/client/v4"
     threshold: float = 0.7  # p(emergency) at or above this counts as an emergency
     use_urgency_choice: bool = True  # also count it when Clef's urgency choice is "emergency"
+    # When Clef's own urgency choice is same_day, p must reach this instead (None: no such rule).
+    threshold_when_urgency_disagrees: float | None = 0.95
+    # When it says routine, p must reach this (None: use threshold_when_urgency_disagrees).
+    threshold_when_urgency_routine: float | None = 0.99
     hold_reply_ms: int = 600  # hold Claude's first spoken sentence this long for the check
     timeout_s: float = 3.0  # give up on a check after this; the phrase list and Claude still apply
     context_lines: int = 6  # transcript lines sent (the current caller line and the ones before it)
@@ -130,6 +134,16 @@ class CallPopSettings(BaseModel):
     test_button: bool = False  # a "Test pop" button on the page that fakes a call (no phone needed)
 
 
+class ReviewSettings(BaseModel):
+    """Review of the agent's own calls after they end (review.py): free checks in code, plus a grade by Claude."""
+
+    enabled: bool = False  # runs in `python -m vetagent web`; transcripts go to Claude (ANTHROPIC_API_KEY)
+    use_claude: bool = True  # false: only the free checks in code
+    model: str = "claude-sonnet-5-5"
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
+    interval_s: float = 60  # how often new call records are looked for (each must be at least a minute old)
+
+
 class CallLogSettings(BaseModel):
     """Staff calls (the old call-log project): transcribe and summarize every recording the UCM writes to the NAS.
 
@@ -207,6 +221,7 @@ class Settings(BaseModel):
     alerts: AlertSettings = Field(default_factory=AlertSettings)
     callpop: CallPopSettings = Field(default_factory=CallPopSettings)
     calllog: CallLogSettings = Field(default_factory=CallLogSettings)
+    review: ReviewSettings = Field(default_factory=ReviewSettings)
     script: str = "config/script.yaml"
     call_log_dir: str = "logs/calls"
     keep_call_records_days: int = 0  # 0 = keep forever; otherwise records and audio older than this are deleted

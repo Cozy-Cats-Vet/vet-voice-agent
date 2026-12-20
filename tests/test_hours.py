@@ -37,14 +37,16 @@ CHRISTMAS = at(2026, 12, 25, 10, 0)  # a Friday: normally open
         (at(2026, 12, 21, 12, 0), "lunch"),
         (at(2026, 12, 21, 12, 59), "lunch"),
         (at(2026, 12, 21, 13, 0), "open"),
-        (at(2026, 12, 17, 12, 15), "lunch"),  # Thursday (long day) has lunch too
-        (at(2026, 12, 19, 11, 30), "open"),  # Saturday morning
-        (at(2026, 12, 19, 12, 15), "closed"),  # Saturday closes at noon: no lunch, just closed
+        (at(2026, 12, 17, 12, 15), "lunch"),  # Thursday has lunch too
+        (at(2026, 12, 21, 17, 29), "open"),  # open until 5:30 PM
+        (at(2026, 12, 21, 17, 30), "closed"),
+        (at(2026, 12, 19, 11, 30), "closed"),  # Saturday closed all day
+        (at(2026, 12, 19, 12, 15), "closed"),  # no lunch break on a closed day
         (at(2026, 12, 25, 10, 0), "closed"),  # Christmas Day
         (at(2026, 12, 25, 12, 30), "closed"),  # holiday beats lunch
         (at(2027, 1, 1, 10, 0), "closed"),  # New Year's Day (a Friday)
-        (at(2026, 12, 24, 19, 0), "open"),  # Christmas Eve is a Thursday: open until 8
-        (at(2026, 12, 26, 9, 0), "open"),  # the day after
+        (at(2026, 12, 24, 17, 0), "open"),  # Christmas Eve (a Thursday) is a normal day
+        (at(2026, 12, 28, 9, 0), "open"),  # the Monday after
     ],
 )
 def test_status(clinic_script, when, expected):
@@ -96,13 +98,13 @@ def test_no_lunch_break_configured():
 @pytest.mark.parametrize(
     "when,expected",
     [
-        (at(2026, 12, 24, 20, 30), "on Saturday at 8 AM"),  # Thu evening -> Fri 25th holiday -> Sat 26th
+        (at(2026, 12, 24, 18, 0), "on Monday at 8 AM"),  # Thu evening -> Fri 25th holiday, weekend closed -> Mon 28th
         (at(2027, 12, 24, 19, 0), "on Monday at 8 AM"),  # Fri evening -> Sat 25th holiday, Sun closed -> Mon 27th
-        (at(2026, 12, 31, 21, 0), "on Saturday at 8 AM"),  # Thu evening -> Fri Jan 1 holiday -> Sat Jan 2
-        (at(2026, 12, 25, 7, 0), "tomorrow at 8 AM"),  # early on Christmas morning
+        (at(2026, 12, 31, 18, 0), "on Monday at 8 AM"),  # Thu evening -> Fri Jan 1 holiday -> Mon Jan 4
+        (at(2026, 12, 25, 7, 0), "on Monday at 8 AM"),  # early on Christmas morning (a Friday)
         (at(2026, 12, 21, 12, 15), "today at 1 PM"),  # at lunch: back after lunch
         (at(2026, 12, 21, 7, 0), "today at 8 AM"),
-        (at(2026, 12, 19, 12, 30), "on Monday at 8 AM"),  # Saturday afternoon
+        (at(2026, 12, 19, 12, 30), "on Monday at 8 AM"),  # Saturday
     ],
 )
 def test_next_open_skips_holidays_and_lunch(clinic_script, when, expected):
@@ -161,7 +163,7 @@ async def test_lunch_same_day_becomes_a_message(clinic_script, pims):
 async def test_holiday_behaves_as_closed(clinic_script, pims):
     ex = executor(clinic_script, pims, CHRISTMAS)
     text, err = await ex.run("transfer_to_staff", {"reason": "wants a person", "urgency": "routine"})
-    assert err and "gone home" in text and "tomorrow at 8 AM" in text
+    assert err and "gone home" in text and "on Monday at 8 AM" in text
     text, err = await ex.run("transfer_to_staff", {"reason": "seizure", "urgency": "emergency"})
     assert err and "emergency referral" in text
     assert ex.state.transfer is None
@@ -220,7 +222,7 @@ async def test_call_context_says_open_lunch_or_closed(settings, clinic_script, p
     context = context if isinstance(context, str) else " ".join(b["text"] for b in context)
     assert expect in context and absent not in context
     if when == CHRISTMAS:
-        assert "The clinic next opens: tomorrow at 8 AM" in context
+        assert "The clinic next opens: on Monday at 8 AM" in context
     await session.caller_hung_up()
 
 

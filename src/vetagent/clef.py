@@ -12,6 +12,7 @@ phrase list and Claude still apply. Measured from the clinic (bench/clef, Dec 20
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 
@@ -58,8 +59,23 @@ class ClefVerdict:
     urgency: str | None
     ms: float
 
-    def is_emergency(self, threshold: float, use_urgency_choice: bool) -> bool:
-        return self.p_emergency >= threshold or (use_urgency_choice and self.urgency == "emergency")
+    def is_emergency(self, threshold: float, use_urgency_choice: bool, disagree_threshold: float | None = None,
+                     routine_threshold: float | None = None) -> bool:
+        """p at or above the threshold, or Clef's own urgency choice is "emergency". When that urgency choice says
+        same_day, p has to reach disagree_threshold instead: on a live run, "he's been throwing up since this
+        morning" scored p=0.85 with urgency same_day, and the call was sent to the emergency line. When it says
+        routine, p has to reach routine_threshold (falling back to disagree_threshold): "Are lilies poisonous to
+        cats? I'm buying flowers for a friend" scored p=0.96 with urgency routine."""
+        if use_urgency_choice and self.urgency == "emergency":
+            return True
+        need = threshold
+        if self.urgency == "same_day" and disagree_threshold is not None:
+            need = max(need, disagree_threshold)
+        elif self.urgency == "routine":
+            extra = routine_threshold if routine_threshold is not None else disagree_threshold
+            if extra is not None:
+                need = max(need, extra)
+        return self.p_emergency >= need
 
 
 class ClefChecker:
@@ -116,3 +132,25 @@ def _choice(ans) -> str | None:
         if isinstance(probs, dict) and probs:
             return max(probs, key=probs.get)
     raise ValueError(f"unexpected choice answer: {ans!r}")
+
+
+# Lines that only close the call ("No, that's all. Thank you.") aren't sent to Clef: on a live run it flagged
+# "No, that's all." at the end of a same-day call, and the caller got the emergency line instead of a goodbye.
+# A line is skipped only if it has a closing phrase and nothing but filler besides: a bare "No" or "Yes" can answer
+# a triage question ("Is he able to pee?" "No."), so those are always checked.
+_CLOSING = re.compile(
+    r"\b(?:that'?s (?:all|it|everything)|that is all|nothing else|nothing more|(?:i'?m|we'?re|i am|we are) "
+    r"(?:good|all set)|all set|thank you|thanks?|appreciate it|bye(?: bye)?|goodbye|"
+    r"have a (?:good|nice|great) (?:day|one|night|weekend)|you too|take care)\b"
+)
+_FILLER = re.compile(r"\b(?:no|nope|nah|okay|ok|alright|all right|great|perfect|so much|very much|again|for now|then)\b")
+
+
+def is_closing_line(text: str) -> bool:
+    """True if the line is only a goodbye, thanks or "that's all" (with at most filler like "no" or "okay")."""
+    t = re.sub(r"[’`]", "'", text.lower())
+    t = re.sub(r"[^a-z' ]+", " ", t)
+    if len(t.split()) > 12 or not _CLOSING.search(t):
+        return False
+    rest = _FILLER.sub(" ", _CLOSING.sub(" ", t))
+    return not rest.replace("'", " ").strip()

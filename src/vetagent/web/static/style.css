@@ -93,3 +93,8 @@ button.secondary { background:#fff; color:#22303f; border-color:#c9ced6; }
 .cp-top { display:flex; gap:.8rem; align-items:baseline; flex-wrap:wrap; }
 .cp-who { font-size:1.1rem; } .cp-num { font-variant-numeric:tabular-nums; }
 .cp-client { margin-top:.3rem; display:flex; flex-wrap:wrap; gap:.3rem; align-items:baseline; }
+
+.review { list-style:none; padding:0; margin:0; }
+.review > li { border-left:3px solid var(--sub); padding:4px 10px; margin:6px 0; }
+.review > li.high { border-color:var(--red); } .review > li.medium { border-color:#e0a100; }
+.correction label { display:block; margin:6px 0; } .correction textarea { width:100%; }

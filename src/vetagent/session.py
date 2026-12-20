@@ -22,7 +22,7 @@ from typing import AsyncIterator, Protocol
 import anthropic
 
 from .alerts import GoogleChatAlerts
-from .clef import ClefChecker, ClefVerdict
+from .clef import ClefChecker, ClefVerdict, is_closing_line
 from .callerid import CallerId, caller_id_from_number, identity_changed
 from .config import Settings
 from .llm import ConversationEngine
@@ -370,7 +370,8 @@ class CallSession:
             await self._emergency(text)
             return
         note, self._pending_note = self._pending_note, None
-        check = self._start_clef_check() if heard is False and self.state.urgency != "emergency" else None
+        clef_wanted = heard is False and self.state.urgency != "emergency" and not is_closing_line(text)
+        check = self._start_clef_check() if clef_wanted else None
         if check is None:
             await self._speak(self.engine.respond(text, note=note))
             return
@@ -388,6 +389,9 @@ class CallSession:
         if check.done() and (check.cancelled() or check.exception()):
             return  # already logged while the reply was held
         verdict = await self._clef_result(check, final=True)
+        if verdict:  # every vote is kept in the call record, so false alarms and near misses can be reviewed
+            self.state.add_action("clef_check", p_emergency=round(verdict.p_emergency, 3), urgency=verdict.urgency,
+                                  ms=round(verdict.ms), flagged=self._clef_flags(verdict))
         if verdict and self._clef_flags(verdict):  # flagged after the reply started: emergency line next
             self.state.end = None
             await self._clef_emergency(text, verdict, replied=True)
@@ -402,7 +406,8 @@ class CallSession:
 
     def _clef_flags(self, v: ClefVerdict) -> bool:
         c = self.settings.clef
-        return v.is_emergency(c.threshold, c.use_urgency_choice)
+        return v.is_emergency(c.threshold, c.use_urgency_choice, c.threshold_when_urgency_disagrees,
+                              c.threshold_when_urgency_routine)
 
     async def _clef_result(self, task: asyncio.Task, final: bool) -> ClefVerdict | None:
         """The check's verdict, waiting until hold_reply_ms (final=False: then it's left running) or timeout_s
@@ -707,9 +712,13 @@ class CallSession:
                 log.warning("emergency transfer did not go through; giving the emergency referral")
                 line = self.script.say(self.script.emergency_response.say_when_transfer_fails)
                 await self._speak_text(line, protected=True)
+                # On a live run the model then repeated the referral and never ended the call, so the note says
+                # exactly when to end it.
                 self._pending_note = (f"The emergency transfer did not go through. The caller has already been "
-                                      f"told: \"{line}\" Help them with anything else briefly; don't keep them on "
-                                      "the line.")
+                                      f"told: \"{line}\" Don't repeat it unless they ask. If they say they're "
+                                      "going, or have nothing else, say a one-line goodbye (\"Please go now. I hope "
+                                      "your cat is okay.\") and call end_call with urgency emergency in this same turn. "
+                                      "Otherwise help with anything else briefly; don't keep them on the line.")
                 return False
             log.warning("transfer did not go through; continuing with the assistant")
             try:
