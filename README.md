@@ -142,7 +142,12 @@ until the number has been read back:
 - **Caller ID** (no number given): "Is four one zero, five five five, zero one four two the best number to reach you?"
 
 Claude calls the tool again with `callback_confirmed: true` after the caller agrees. The flag is only accepted for a number
-that was actually read back on this call. A call from an internal extension has no caller ID to offer, so Claude asks for a
+that was actually read back on this call: by the tool's sentence, the keypad read-back, or Claude saying the digits
+in its own words (any agent line holding the ten digits counts, unless it was interrupted), so the caller is never asked
+twice. `callback_number` and `callback_confirmed` are required fields in the tool schema: when they were optional,
+Claude left the flag out on every retry and the message was never recorded. A refused call repeated unchanged gets
+"You already made exactly this call..." in front of the refusal, so the model changes course instead of retrying until
+it runs out of tool rounds. A call from an internal extension has no caller ID to offer, so Claude asks for a
 number. The message record keeps `callback_confirmed`. Set `keypad.confirm_callback: false` to turn this off; the caller
 ID wording is `keypad.callback_caller_id_say`.
 
@@ -581,7 +586,7 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
 
 The agent can offer real open times and request one, but it never books outright. Each request is created in NectarVet with `addOnlineAppointment` and status `ONLINE_REQUESTED`, the same as NectarVet's own online-booking requests. Staff accept or move it, and the caller is told the time is *requested* and that the team will confirm.
 
-How it works on a call: the model calls `find_slots`, which returns up to 3 options (spread across days) with ids such as `S1`. The caller picks one, and the model calls `request_slot`. The request carries the chief complaint, the caller's other acceptable times, and a staff note saying it needs approval. The call note logged to NectarVet afterwards lists the request.
+How it works on a call: the model calls `find_slots`, which returns up to 3 options (spread across days) with ids such as `S1`. If nothing matches the days or times asked for, it returns the nearest open times instead and tells the model not to search again; an empty answer made the model search over and over in silence. The caller picks one, and the model calls `request_slot`. The request carries the chief complaint, the caller's other acceptable times, and a staff note saying it needs approval. The call note logged to NectarVet afterwards lists the request.
 
 Safeguards, enforced in `tools.py` rather than left to the prompt:
 
@@ -608,14 +613,14 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 
 ## What has been tested
 
-- **`pytest`: 392 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 409 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, and the startup warning for sample values.
   - **Red flags:** a must-match and a must-not-match list of cat phrasings (such as "he stopped breathing" matching
-    while "no straining in the litter box" doesn't), past history not firing, the 58 labeled lines in
+    while "no straining in the litter box" doesn't), "no blood" after vomiting not firing, past history not firing, the 58 labeled lines in
     `bench/clef/cases.jsonl`, and cat words such as kitten, kitty and feline.
   - **Clef emergency check:** the Cloudflare request (account, token, the last lines of the call, the triage list) and
     reply envelope, thresholds, off unless configured, a flag before the reply (reply dropped, emergency transfer), a
@@ -623,10 +628,11 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
     first without waiting for Clef.
   - **Caller ID and keypad:** SIP header parsing, internal-extension callers, the attended-transfer hand-over, only the
     PBX allowed to send calls, cleaned display names, keypad entry (`#`, digit count, timeout, `*` to start over with a
-    spoken prompt, read-back, too-short prompt, barge-in), callback read-back.
+    spoken prompt, read-back, too-short prompt, barge-in), callback read-back (including Claude's own read-back,
+    required fields, and a repeated refusal).
   - **Records and privacy:** lookups (phone, or last name with cat's name; a name alone refused; shared numbers name
     nobody), hidden record fields, new-client wording, the cats-only rules, record retention.
-  - **Booking:** every safeguard and the NectarVet slot and request calls.
+  - **Booking:** every safeguard, nearest times when nothing matches, and the NectarVet slot and request calls.
   - **Messages:** words and recording attached, ending by phrase, #, pause or silence, hang-ups, emergency words during
     a message, unfinished calls, mailboxes.
   - **Alerts:** office-hours and after-hours routes, rules, minimal mode, emergency alerts, retries, threading, the

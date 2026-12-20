@@ -7,18 +7,18 @@
 # This clinic is a cats-only practice. Triage, red flags and booking below are written for cats.
 
 clinic:
-  name: "Example Animal Hospital"
+  name: "Cozy Cats Vet"
   agent_name: "Ava"
-  phone: "410-555-0100"
-  address: "123 Main Street, Columbia, Maryland"
+  phone: "301-587-0052"
+  address: "10 Post Office Road, Suite 223, Silver Spring, Maryland 20910"
   timezone: "America/New_York"
   hours:
-    monday: "8:00 AM - 6:00 PM"
-    tuesday: "8:00 AM - 6:00 PM"
-    wednesday: "8:00 AM - 6:00 PM"
-    thursday: "8:00 AM - 8:00 PM"
-    friday: "8:00 AM - 6:00 PM"
-    saturday: "8:00 AM - 12:00 PM"
+    monday: "8:00 AM - 5:30 PM"
+    tuesday: "8:00 AM - 5:30 PM"
+    wednesday: "8:00 AM - 5:30 PM"
+    thursday: "8:00 AM - 5:30 PM"
+    friday: "8:00 AM - 5:30 PM"
+    saturday: "Closed"
     sunday: "Closed"
   # Closed all day, exactly like after hours: emergencies get the emergency hospital, no transfers, messages only.
   # "MM-DD" repeats every year; "YYYY-MM-DD" is that day only (e.g. Thanksgiving: "2026-11-26").
@@ -30,7 +30,7 @@ clinic:
       name: "New Year's Day"
   # Staff don't answer the phone during lunch. Emergencies are still transferred (with the emergency hospital as
   # the fallback if nobody picks up); same-day problems and requests for a person become messages instead.
-  # Only applies on days the clinic is open then (Saturday closes at noon, so it's unaffected).
+  # Only applies on days the clinic is open then (weekends and holidays are closed all day, so they have none).
   lunch_break:
     start: "12:00 PM"
     end: "1:00 PM"
@@ -324,7 +324,9 @@ red_flags:
     patterns:
       # Blood in vomit or stool, or vomiting many times: emergencies in the triage list.
       - "(threw|throwing|thrown|throws|throw) up blood"
-      - "(vomit\\w*|puk\\w*|threw up|throwing up|thrown up|throws up)\\b.{0,30}\\bblood"
+      # The gap between the two words may not hold a negation ("threw up twice but no blood", "vomiting, I
+      # haven't seen any blood"): the negation check in code only looks in front of the whole phrase.
+      - "(vomit\\w*|puk\\w*|threw up|throwing up|thrown up|throws up)\\b(?:(?!\\b(?:no|not|never|without|any|none|zero|dont|didnt|havent|hasnt|isnt|wasnt)\\b|n['’]t\\b).){0,30}\\bblood"
       - "blood\\b.{0,15}\\b(in|on) (his|her|its|their|the) (vomit|puke|throw.?up|stool|poop|diarrh\\w*|feces)"
       - "bloody (vomit|puke|stool|poop|diarrh\\w*)"
       - "(vomit\\w*|threw up|thrown up|throwing up|puked)\\b.{0,20}\\b(\\d{2}|[5-9]|five|six|seven|eight|nine|ten|a dozen|so many|many|a lot of|lots of) times"

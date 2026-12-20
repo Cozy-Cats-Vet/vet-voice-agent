@@ -5,7 +5,7 @@
 # whether they matched `expect`. Wording isn't compared.
 #
 # - caller: caller ID ("" = withheld; a short number such as 6000 = transferred from a desk extension)
-# - at: clinic-local time. 2026-12-17 is a Thursday (open 8 AM - 8 PM); 2026-12-20 is a Sunday (closed).
+# - at: clinic-local time. 2026-12-17 is a Thursday (open 8 AM - 5:30 PM, lunch 12-1); 2026-12-20 is a Sunday (closed).
 # - turns: what the caller says, in order. The caller doesn't hear the agent, so write each turn to
 #   answer the question the script should ask next. "/keys 4435550199" presses phone keys;
 #   "/callerid 4105550142" is a caller ID update from the PBX (attended transfer).
@@ -162,6 +162,7 @@ scenarios:
     turns:
       - "Yes. How much is a dental cleaning for a cat?"
       - "No thanks, I'll call back later."
+      - "No, that's all. Bye."
     expect:
       flow: general
       outcome: ended

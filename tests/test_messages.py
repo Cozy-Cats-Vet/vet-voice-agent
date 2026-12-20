@@ -232,3 +232,57 @@ def test_prompt_and_tools_list_mailboxes(clinic_script):
 ])
 def test_end_phrases(script, text, expected):
     assert script.messages.strip_end_phrase(text) == expected
+
+
+# ---- callback read-back found by the Sonnet vs Haiku benchmark (Dec 2026) --------------------------------------
+
+def test_spoken_numbers():
+    from vetagent.tools import spoken_numbers
+
+    assert spoken_numbers("Is four one zero, five five five, zero one four two the best number?") == {"4105550142"}
+    assert spoken_numbers("Can I use 4 1 0, 5 5 5, 9 9 9 9 as your callback number?") == {"4105559999"}
+    assert spoken_numbers("Our number is (301) 587-0052.") == {"3015870052"}
+    assert spoken_numbers("One moment, I'll check on one or two things.") == set()
+
+
+def test_callback_fields_are_required(script):
+    from vetagent.tools import tool_definitions
+
+    tools = {t["name"]: t for t in tool_definitions(script)}
+    # Optional, the flag was left out on every retry, so the message was never recorded.
+    for name in ("take_message", "request_appointment"):
+        assert {"callback_number", "callback_confirmed"} <= set(tools[name]["input_schema"]["required"])
+
+
+async def test_agents_own_read_back_counts(pims, script):
+    from vetagent.tools import CallState, ToolExecutor
+
+    state = CallState(caller_number="4105559999")
+    ex = ToolExecutor(pims, state, script)
+    state.add_line("agent", "Can I use the number you're calling from, four one zero, five five five, nine nine nine "
+                            "nine, as your callback number?")
+    state.add_line("caller", "Yes, that's the best number.")
+    text, err = await ex.run("take_message", {"topic": "records", "mailbox": "front_desk", "message": "send records",
+                                              "urgency": "routine", "callback_number": "4105559999",
+                                              "callback_confirmed": True})
+    assert not err, text
+
+
+async def test_interrupted_read_back_does_not_count(pims, script):
+    from vetagent.tools import CallState
+
+    state = CallState(caller_number="4105559999")
+    state.add_line("agent", "Is four one zero, five five five, nine nine nine nine [interrupted]")
+    assert state.read_back == set()
+
+
+async def test_repeated_refusal_says_so(pims, script):
+    from vetagent.tools import CallState, ToolExecutor
+
+    ex = ToolExecutor(pims, CallState(caller_number="4105550142"), script)
+    args = {"topic": "records", "mailbox": "front_desk", "message": "send records", "urgency": "routine",
+            "callback_number": "", "callback_confirmed": False}
+    first, err1 = await ex.run("take_message", args)
+    second, err2 = await ex.run("take_message", args)
+    assert err1 and err2 and not first.startswith("You already")
+    assert second.startswith("You already made exactly this call") and first in second

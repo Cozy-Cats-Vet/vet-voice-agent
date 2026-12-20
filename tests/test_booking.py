@@ -203,3 +203,22 @@ def test_prompt_same_day_wording(script):
     prompt = script.render_system_prompt()
     assert "call transfer_to_staff with urgency same_day" in prompt
     assert "should be seen today, I'll connect you with our team now" in prompt
+
+
+async def test_no_match_offers_nearest_times_instead_of_nothing(pims, script):
+    # An empty answer made the model search again and again in silence (Sonnet vs Haiku benchmark, Dec 2026).
+    state, ex = await known_caller(pims, script)
+    text, err = await ex.run("find_slots", find_args(days=["sunday"]))
+    assert not err, text
+    assert "Nothing open matches" in text and "don't search again" in text
+    assert "S1: Thursday, December 17 at 12 PM" in text and len(state.offered_slots) == 3
+
+
+async def test_nothing_in_window_says_request_appointment(pims, script, monkeypatch):
+    async def fully_booked(*args):
+        return []
+
+    monkeypatch.setattr(pims, "find_open_slots", fully_booked)
+    state, ex = await known_caller(pims, script)
+    text, err = await ex.run("find_slots", find_args())
+    assert "request_appointment" in text and state.offered_slots == {}

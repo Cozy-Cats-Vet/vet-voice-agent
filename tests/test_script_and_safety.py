@@ -21,9 +21,10 @@ def test_prompt_is_deterministic_and_complete(script):
 @pytest.mark.parametrize(
     "when,expected",
     [
-        (datetime(2026, 12, 17, 19, 30, tzinfo=TZ), True),  # Thursday, open until 8 PM
-        (datetime(2026, 12, 18, 18, 30, tzinfo=TZ), False),  # Friday after 6 PM
-        (datetime(2026, 12, 19, 11, 0, tzinfo=TZ), True),  # Saturday morning
+        (datetime(2026, 12, 17, 17, 15, tzinfo=TZ), True),  # Thursday, open until 5:30 PM
+        (datetime(2026, 12, 17, 17, 30, tzinfo=TZ), False),  # closes at 5:30 PM sharp
+        (datetime(2026, 12, 18, 18, 30, tzinfo=TZ), False),  # Friday evening
+        (datetime(2026, 12, 19, 11, 0, tzinfo=TZ), False),  # Saturday closed
         (datetime(2026, 12, 20, 11, 0, tzinfo=TZ), False),  # Sunday closed
         (datetime(2026, 12, 21, 7, 59, tzinfo=TZ), False),  # Monday before opening
     ],
@@ -34,7 +35,7 @@ def test_is_open(script, when, expected):
 
 def test_greeting_fill(script):
     text = script.fill(script.greeting.known_caller, client_first_name="Dana")
-    assert "Example Animal Hospital" in text and "Dana" in text and "{" not in text
+    assert "Cozy Cats Vet" in text and "Dana" in text and "{" not in text
 
 
 @pytest.mark.parametrize(

@@ -163,6 +163,7 @@ async def test_after_hours_context_says_nobody_can_take_a_transfer(settings, scr
 
 
 def test_sample_values_are_flagged(script):
+    script.clinic.name, script.clinic.phone = "Example Animal Hospital", "410-555-0100"
     warnings = script.placeholder_warnings()
     assert any("emergency_hospital" in w for w in warnings) and any("clinic name" in w for w in warnings)
     script.clinic.name, script.clinic.phone = "Whiskers Cat Clinic", "410-321-4567"
