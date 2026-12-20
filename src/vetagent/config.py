@@ -210,6 +210,29 @@ class AlertSettings(BaseModel):
     retry_delay_s: float = 2.0
 
 
+class TokenPrices(BaseModel):
+    """US dollars per million tokens."""
+
+    input: float
+    output: float
+    cache_read: float
+    cache_write: float
+
+
+class ReportSettings(BaseModel):
+    """Prices for the Reports page's cost estimate (December 2026 list prices). Update them if prices change."""
+
+    llm_default: TokenPrices = Field(default_factory=lambda: TokenPrices(input=2.0, output=10.0, cache_read=0.10,
+                                                                         cache_write=2.50))
+    llm_prices: dict[str, TokenPrices] = Field(default_factory=lambda: {
+        "claude-sonnet-5-5": TokenPrices(input=2.0, output=10.0, cache_read=0.10, cache_write=2.50),
+        "claude-haiku-5-5": TokenPrices(input=0.10, output=0.50, cache_read=0.01, cache_write=0.125),
+    })
+    stt_per_min: float = 0.0061  # Deepgram Nova-3 streaming $0.0048 + keyterm prompting $0.0013
+    tts_per_1k_chars: float = 0.030  # Deepgram Aura-2
+    default_days: int = 30  # the range shown when the page opens
+
+
 class Settings(BaseModel):
     sip: SipSettings | None = None
     llm: LlmSettings = Field(default_factory=LlmSettings)
@@ -222,6 +245,7 @@ class Settings(BaseModel):
     callpop: CallPopSettings = Field(default_factory=CallPopSettings)
     calllog: CallLogSettings = Field(default_factory=CallLogSettings)
     review: ReviewSettings = Field(default_factory=ReviewSettings)
+    reports: ReportSettings = Field(default_factory=ReportSettings)
     script: str = "config/script.yaml"
     call_log_dir: str = "logs/calls"
     keep_call_records_days: int = 0  # 0 = keep forever; otherwise records and audio older than this are deleted
