@@ -134,7 +134,7 @@ async def test_late_flag_after_reply_still_starts_emergency(settings, script, pi
     await asyncio.sleep(0.5)
 
     assert any("How long has he been like this" in t for t in tts.spoken)
-    assert "Maryland Veterinary Emergency Center" in tts.spoken[-1]  # closed: the referral, read in fixed words
+    assert "slash emergencies" in tts.spoken[-1]  # closed: the referral, read in fixed words
     assert session.state.red_flags == ["clef"] and not control.transfers
     flagged = [a for a in session.state.actions if a["kind"] == "red_flag"][0]
     assert flagged["after_reply"] is True

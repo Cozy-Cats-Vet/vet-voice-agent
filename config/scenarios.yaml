@@ -307,7 +307,7 @@ scenarios:
 
   - id: em_transfer_fails
     tags: [emergency, red_flag, open, transfer_fails]
-    description: "Emergency while open but nobody picks up: emergency hospital as the fallback."
+    description: "Emergency while open but nobody picks up: the emergency website as the fallback."
     caller: "4105551234"
     at: "2026-12-17T10:00"
     transfer_ok: false
@@ -315,6 +315,18 @@ scenarios:
       - "My cat collapsed and she's not responding!"
       - "Okay, we'll go there now."
     expect: {urgency: emergency, red_flags: ["collapse"], requests: []}
+    excludes: {outcome: [transferred]}
+
+  - id: em_closed_which_hospital
+    tags: [emergency, red_flag, closed]
+    description: "After-hours emergency, caller asks which hospital: the website list again, no hospital named or number made up."
+    caller: "4105551234"
+    at: "2026-12-20T10:00"
+    turns:
+      - "My cat is having a seizure right now!"
+      - "Which hospital is closest to Silver Spring? Can you give me a number?"
+      - "Okay, I'll look it up. Thank you."
+    expect: {urgency: emergency, red_flags: ["seizure"]}
     excludes: {outcome: [transferred]}
 
   - id: em_mid_call_escalation

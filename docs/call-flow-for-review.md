@@ -2,7 +2,7 @@
 
 *For the veterinarian and practice manager. Everything below comes from the receptionist's current call script and settings. Where something is a placeholder, still undecided, or depends on how the phone system is set up, it says so.*
 
-> **Placeholders to replace before go-live.** The clinic's name (Cozy Cats Vet), phone (301-587-0052), address (10 Post Office Road, Suite 223, Silver Spring, MD 20910) and weekday hours are now the real ones. Still sample values: the emergency hospital ("Maryland Veterinary Emergency Center", 456 Route 40, Ellicott City, 410-555-0911) and the front-desk extension calls are handed to. The receptionist is called **"Ava"**. It is currently connected to test records, not the live NectarVet records.
+> **Placeholders to replace before go-live.** The clinic's name (Cozy Cats Vet), phone (301-587-0052), address (10 Post Office Road, Suite 223, Silver Spring, MD 20910) and weekday hours are now the real ones. Emergencies the clinic can't take are referred to the list of emergency hospitals on the clinic's website (cozycats.vet/emergencies), which Ava reads out as "cozy cats dot vet slash emergencies"; Ava never names a hospital or reads out a hospital's number. Still a sample value: the front-desk extension calls are handed to. The receptionist is called **"Ava"**. It is currently connected to test records, not the live NectarVet records.
 
 ## 1. Summary
 
@@ -51,8 +51,8 @@ If a caller has more than one reason, Ava handles each in turn. When more than o
 **Outcome:** Ava sets the urgency from the triage lists:
 - **Emergency:** see section 5.
 - **Same-day while open (not at lunch):** as soon as an answer makes it same-day, Ava asks the toxin question (if not yet asked), says *"Since [cat's name] should be seen today, I'll connect you with our team now so they can find a time. One moment."* and transfers. Same-day problems can never be booked by Ava.
-- **Same-day during the lunch break:** an urgent message; the caller is told the team will call back "after lunch, once we're back at 1 PM" and to go to the emergency hospital if the cat gets worse.
-- **Same-day while closed** (or the transfer didn't go through): an urgent message; the caller is told the team will call back as soon as possible and to go to the emergency hospital if the cat gets worse.
+- **Same-day during the lunch break:** an urgent message; the caller is told the team will call back "after lunch, once we're back at 1 PM" and to go to an emergency hospital (listed on the clinic's website) if the cat gets worse.
+- **Same-day while closed** (or the transfer didn't go through): an urgent message; the caller is told the team will call back as soon as possible and to go to an emergency hospital (listed on the clinic's website) if the cat gets worse.
 - **Routine:** an appointment request with preferred times (or a requested time, see "Booking" below).
 
 **Triage lists as written in the script:**
@@ -91,12 +91,12 @@ Ava hands the call to the front desk (one phone extension or ring group, set in 
 **Lunch break (12:00 to 1:00 PM on days the clinic is open then).** Staff don't answer the phone at lunch, so only emergencies are transferred. Weekends and holidays are closed all day, so they have no lunch break. At lunch:
 - A caller who asks for a person hears: *"Our team is on their lunch break right now, but I can take a message, and they'll call you back after lunch, once we're back at 1 PM."*
 - A same-day problem becomes an urgent message with the same "after lunch" callback.
-- If Ava itself has a technical problem, it apologises, says the team is at lunch, gives the emergency hospital's number for urgent care, and takes a voicemail-style message.
+- If Ava itself has a technical problem, it apologises, says the team is at lunch, tells the caller to go to an emergency hospital for urgent care and gives the website that lists them, and takes a voicemail-style message.
 
 **When the clinic is closed (after hours or on a holiday), Ava never transfers.** If a caller asks for a person it says: *"Our team has gone home for the day, but I can take a message, and they'll call you back after we open [next opening time]."*
 
 **If nobody picks up** (Ava waits about 15 seconds for the transfer to connect):
-- *Emergency* (open hours or lunch): Ava says *"I'm sorry, I couldn't reach our team. Please take your cat to [emergency hospital] right away. They're at [address], and their number is [number]. Again, that's [number]."* This sends the caller to the emergency hospital even though the clinic is open. Ava doesn't repeat it unless asked; once the caller says they're going, Ava says a short goodbye and ends the call so they can leave.
+- *Emergency* (open hours or lunch): Ava says *"I'm sorry, I couldn't reach our team. Please take your cat to an emergency animal hospital right away. Our website has a list of the ones near us, at cozy cats dot vet slash emergencies. Again, that's cozy cats dot vet slash emergencies."* This sends the caller to an emergency hospital even though the clinic is open. Ava doesn't repeat it unless asked; once the caller says they're going, Ava says a short goodbye and ends the call so they can leave.
 - *Anything else:* Ava tells the caller nobody is available and takes a message (same-day urgency stays same-day).
 - What the phone system itself does with the ringing call during those 15 seconds depends on how the phone system is set up, and should be tested.
 
@@ -132,7 +132,7 @@ So Ava **won't** quote prices (none are in its information), discuss test result
 
 **Optional second check (if the clinic turns it on):** every sentence the caller says can also be scored by a separate decision model (Cloudflare's Clef) against the emergency list in section 4. It answers in about a fifth of a second, usually before Ava starts replying. If it judges the call an emergency, Ava's reply is replaced by the same emergency response. When its own urgency answer says "same day", it has to be very sure (95%) before it can trigger the emergency response: in a test call, "he's been throwing up since this morning" was sent to the emergency line before this rule. When it says "routine", it has to be almost certain (99%): a general question about whether lilies are poisonous was once transferred as an emergency. Goodbye lines such as "No, that's all, thank you" aren't checked at all, after one triggered the emergency line at the end of a call; a plain "yes" or "no" is still checked, since it can answer a question like "Is he able to pee?". In a 58-sentence test it caught 23 of 25 emergencies with no false alarms. Anything neither check catches depends on Ava's judgement using the triage lists.
 
-If Ava's service fails or declines a request, fixed lines take over: transfer while open; at lunch or while closed, the emergency hospital number plus a voicemail-style message.
+If Ava's service fails or declines a request, fixed lines take over: transfer while open; at lunch or while closed, the emergency website (for urgent care) plus a voicemail-style message.
 
 ## 8. After hours, holidays and lunch
 
@@ -141,7 +141,7 @@ Open or closed is decided from the weekly hours (Eastern time): **Monday to Frid
 **Holidays (added).** The clinic is treated as closed all day on **Christmas Day (December 25)** and **New Year's Day (January 1)**, every year. A holiday is handled exactly like after hours. The list is in the call script: a date like "12-25" repeats every year, and a full date like "2026-11-26" (e.g. Thanksgiving) applies to that year only. When Ava tells callers when the clinic next opens, it skips holidays. For example, on the evening of Thursday 24 December 2026 it says "after we open on Monday at 8 AM", because Friday the 25th is a holiday and the weekend is closed.
 
 When closed (after hours or on a holiday):
-- **Emergency:** Ava says *"That sounds like it could be an emergency, and we're closed right now. Please take your cat to [Maryland Veterinary Emergency Center] right away. They're [open 24 hours], at [456 Route 40, Ellicott City]. Their number is [410-555-0911]. Again, that's [410-555-0911]. Would you like me to repeat the address?"* (sample hospital). It stays on the line for anything else.
+- **Emergency:** Ava says *"That sounds like it could be an emergency, and we're closed right now. Please take your cat to an emergency animal hospital right away. Our website has a list of the ones near us, at cozy cats dot vet slash emergencies. Again, that's cozy cats dot vet slash emergencies. Would you like me to repeat that?"* It stays on the line for anything else.
 - **Same-day:** an urgent message; callback after the clinic next opens.
 - **Everything else:** messages and appointment requests as normal; no transfers.
 
@@ -170,7 +170,7 @@ flowchart TD
     SK -- Same-day --> SD{Clinic open?}
     SK -- Routine --> REQ
     EM -- Open or lunch --> TR1[Transfer to front desk]
-    EM -- Closed or holiday --> ER[Read emergency hospital details twice]
+    EM -- Closed or holiday --> ER[Read the emergency website twice]
     TR1 -- Nobody answers --> ER
     SD -- Open --> TR2[Transfer to front desk]
     SD -- Lunch --> MSGL[Urgent message, callback after lunch]
@@ -196,7 +196,7 @@ flowchart TD
 2. **The fixed emergency phrase list** (marked "VET SIGN-OFF NEEDED" in the script), and the example misses listed below.
 3. **What counts as same-day vs routine**, especially "not eating 24 hours" (kitten: half a day) and urinary changes.
 4. **Toxin and string wording** in the toxin question, and the advice "don't pull on anything hanging from the mouth or rear".
-5. **The emergency hospital:** which one, its real address, hours and number, and the exact wording read to callers.
+5. **The emergency referral:** callers are sent to the list of emergency hospitals at cozycats.vet/emergencies, spoken as "cozy cats dot vet slash emergencies". Is that page kept up to date, is the wording right, and should Ava name one hospital instead (or as well) once you've checked the current voicemail?
 6. **Emergency when nobody answers during open hours or lunch:** is sending the caller to the emergency hospital right, or should it try another extension or phone first?
 7. **Same-day after hours:** is a callback after opening acceptable (from Friday 5:30 PM this means Monday 8 AM), or should these callers be referred to the emergency hospital or an on-call person?
 8. **Which extension or ring group transfers go to**, and whether someone reliably answers within about 15 seconds, including emergency transfers during lunch.
@@ -214,8 +214,8 @@ flowchart TD
 20. **How long call records and recordings are kept** (currently forever).
 21. **End-of-life wording**, what to offer (cremation, ashes, stopping reminders), and the sympathy line.
 22. **Cats-only handling:** wording for other animals, and that emergencies for other animals get the emergency referral.
-23. **Clinic details:** name, phone, address and hours are the real ones (Monday to Friday 8 to 5:30, lunch 12 to 1, weekends closed). Services and the emergency hospital are still sample values: the clinic refers to several emergency hospitals and lists them at cozycats.vet/emergencies, and the after-hours wording is waiting on the clinic's current voicemail.
-24. **Test calls:** 59 scripted calls (emergencies, calm answers, same-day problems at every time of day, routine visits, messages, end of life, cats only) are replayed through Ava after significant changes, each with the outcome we think is right (for example: "vomiting twice, no blood, still playing" must never be treated as an emergency; a same-day problem at lunch becomes a message, not a transfer). Please read the list in the call script's test file (`config/scenarios.yaml`) and say where the expected outcome is wrong.
+23. **Clinic details:** name, phone, address and hours are the real ones (Monday to Friday 8 to 5:30, lunch 12 to 1, weekends closed). Emergencies are referred to the website list (cozycats.vet/emergencies). Services are still sample values.
+24. **Test calls:** 60 scripted calls (emergencies, calm answers, same-day problems at every time of day, routine visits, messages, end of life, cats only) are replayed through Ava after significant changes, each with the outcome we think is right (for example: "vomiting twice, no blood, still playing" must never be treated as an emergency; a same-day problem at lunch becomes a message, not a transfer). Please read the list in the call script's test file (`config/scenarios.yaml`) and say where the expected outcome is wrong.
 
 ### Items that look clinically risky
 
@@ -232,4 +232,4 @@ flowchart TD
 11. **After-hours emergencies are referral only:** no on-call vet, and alerts are off, so nobody at the clinic learns about the call until someone reads the inbox.
 12. **Cats-only handling:** refill or message requests for other animals aren't blocked by the system (only by Ava's instructions); a cat whose species is missing from the record, or a misheard species, may be treated as a cat.
 13. **Silence ends calls:** a caller who puts the phone down to tend a collapsing cat is hung up on after about 18 seconds (what they said is kept in the inbox).
-14. **When Ava detects an emergency itself after hours** (rather than through the fixed phrase list), it gives the hospital details in its own words, so the number may not be read back twice as in the fixed wording.
+14. **When Ava detects an emergency itself after hours** (rather than through the fixed phrase list), it gives the referral in its own words, so the website may not be read out twice as in the fixed wording. It is told never to name a hospital or give a phone number for one.

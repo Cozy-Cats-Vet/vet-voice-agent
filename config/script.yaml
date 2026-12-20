@@ -20,7 +20,7 @@ clinic:
     friday: "8:00 AM - 5:30 PM"
     saturday: "Closed"
     sunday: "Closed"
-  # Closed all day, exactly like after hours: emergencies get the emergency hospital, no transfers, messages only.
+  # Closed all day, exactly like after hours: emergencies get the emergency referral (website), no transfers, messages only.
   # "MM-DD" repeats every year; "YYYY-MM-DD" is that day only (e.g. Thanksgiving: "2026-11-26").
   # CLINIC: confirm and extend this list.
   holidays:
@@ -28,7 +28,7 @@ clinic:
       name: "Christmas Day"
     - date: "01-01"
       name: "New Year's Day"
-  # Staff don't answer the phone during lunch. Emergencies are still transferred (with the emergency hospital as
+  # Staff don't answer the phone during lunch. Emergencies are still transferred (with the emergency referral as
   # the fallback if nobody picks up); same-day problems and requests for a person become messages instead.
   # Only applies on days the clinic is open then (weekends and holidays are closed all day, so they have none).
   lunch_break:
@@ -36,13 +36,15 @@ clinic:
     end: "1:00 PM"
     # Spoken when a caller asks for a person during lunch. {lunch_end} is filled in ("1 PM").
     say_when_transfer_requested: "Our team is on their lunch break right now, but I can take a message, and they'll call you back after lunch, once we're back at {lunch_end}."
-  # PLACEHOLDER: replace with the real emergency hospital. Spoken word for word to callers after hours,
-  # with the phone number read digit by digit. The agent warns at startup while this is sample data.
-  emergency_hospital:
-    name: "Maryland Veterinary Emergency Center"
-    address: "456 Route 40, Ellicott City"
-    phone: "410-555-0911"
-    hours: "open 24 hours"
+  # Where emergencies go when the clinic can't take them (closed, or nobody answers the transfer). The clinic
+  # refers to several emergency hospitals, listed on its website, so callers are sent to that page: it is spoken
+  # (as emergency_website_say) in the emergency lines below and in the fallback lines, and Ava never names a
+  # hospital or reads out a number. To send callers to one hospital instead, add (spoken word for word, the
+  # number read digit by digit; it takes the place of the website in {er_call}):
+  #   emergency_hospital: {name: "...", address: "..., Town", phone: "...", hours: "open 24 hours"}
+  # and put {er_name}, {er_address}, {er_hours} and {er_phone} in the emergency lines.
+  emergency_website: "https://cozycats.vet/emergencies"
+  emergency_website_say: "cozy cats dot vet slash emergencies"
   services: ["wellness exams", "vaccines", "dental cleanings", "surgery", "sick visits", "X-rays", "lab work"]
   species_seen: ["cats"]             # enforced: appointment requests and bookings for other animals are refused
   policies:
@@ -89,7 +91,8 @@ decision_rules:
   - "When a tool refuses or gives you an instruction, follow that instruction instead of trying something else."
 
 # Fixed sentences for key moments. {clinic_name}, {agent_name} and {emergency_referral} are filled in
-# (and in lines spoken by code: {er_name}, {er_address}, {er_hours}, {er_phone}, {next_open}).
+# (and in lines spoken by code: {er_website}, {er_call}, {next_open}, and with an emergency_hospital {er_name},
+# {er_address}, {er_hours}, {er_phone}).
 phrases:
   - when: "Right before transfer_to_staff for a same-day problem"
     say: "Since [pet's name] should be seen today, I'll connect you with our team now so they can find a time. One moment."
@@ -383,9 +386,9 @@ emergency_response:
   action_when_open: "transfer"
   action_when_closed: "advise"
   say_when_open: "That sounds like it could be an emergency. I'm connecting you with our team right now, please stay on the line."
-  say_when_closed: "That sounds like it could be an emergency, and we're closed right now. Please take your cat to {er_name} right away. They're {er_hours}, at {er_address}. Their number is {er_phone}. Again, that's {er_phone}. Would you like me to repeat the address?"
+  say_when_closed: "That sounds like it could be an emergency, and we're closed right now. Please take your cat to an emergency animal hospital right away. Our website has a list of the ones near us, at {er_website}. Again, that's {er_website}. Would you like me to repeat that?"
   # Nobody picked up an emergency transfer:
-  say_when_transfer_fails: "I'm sorry, I couldn't reach our team. Please take your cat to {er_name} right away. They're at {er_address}, and their number is {er_phone}. Again, that's {er_phone}."
+  say_when_transfer_fails: "I'm sorry, I couldn't reach our team. Please take your cat to an emergency animal hospital right away. Our website has a list of the ones near us, at {er_website}. Again, that's {er_website}."
   # Emergency lines and number read-backs can't be interrupted by the caller talking or by background noise.
 
 transfer:
