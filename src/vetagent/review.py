@@ -86,8 +86,10 @@ def code_findings(record: dict) -> list[dict]:
         out.append(_finding("medium", "Emergencies are transferred while open or referred while closed",
                             "The call ended as an emergency without the fixed emergency response or a transfer. "
                             "Check the caller was sent to the emergency hospital or put through."))
+    hung_up = outcome.startswith("caller hung up")
     for a in emergency:
-        if a.get("clinic_open") and a.get("action") == "transfer" and not any(x.get("kind") == "transfer" for x in actions):
+        if (a.get("clinic_open") and a.get("action") == "transfer" and not hung_up
+                and not any(x.get("kind") == "transfer" for x in actions)):
             out.append(_finding("high", "Emergencies are transferred while the clinic is open",
                                 "An emergency response started while open, but no transfer was attempted."))
 

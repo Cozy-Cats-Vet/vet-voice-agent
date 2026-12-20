@@ -260,7 +260,8 @@ the client and pets, on the page and as desktop notifications. See [Call pop set
   their audio; with `callpop` on, a live feed of who is calling. An IP allowlist alone then isn't enough: set
   `web.allowed_hosts` to the page's own name (otherwise a web page a staff member opens could reach the portal
   through DNS rebinding), and add a sign-in at the proxy (basic auth, or the clinic's single sign-on), at least
-  for `/staff`. The portal logs a warning at start-up when either is on and `web.allowed_hosts` is empty.
+  for `/staff`. The portal logs a warning at start-up whenever `web.allowed_hosts` is empty: even without these, the
+  page shows transcripts and changes things (Script page, corrections, read marks).
 
 ### Script page (editing script.yaml)
 
@@ -604,7 +605,8 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
   the full transcript lives in the call record. Google Chat webhook URLs are never logged. Exception: with
   `pims.nectarvet.read_only` on, each skipped call note is logged in full (summary, requests and transcript), so
   protect and rotate those logs like the call records.
-- **Web page:** besides the reverse proxy, you can set `web.allowed_hosts` so the page answers only to its own name.
+- **Web page:** besides the reverse proxy, set `web.allowed_hosts` so the page answers only to its own name (the
+  portal warns at start-up while it is empty).
 - **Clef emergency check** (`clef`, off by default): the last few lines of what was said on the call (by default 6)
   go to Cloudflare Workers AI with each caller line. Cloudflare lists the model as zero data retention. No records
   data is sent.
@@ -650,7 +652,7 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 With `review.enabled`, the portal reviews each of the agent's calls about a minute after it ends
 (`src/vetagent/review.py`), in two parts:
 - **Checks in code** (free, nothing sent anywhere): an emergency without the emergency response or a transfer; an
-  emergency response while open with no transfer tried; a same-day call neither transferred nor left as a message; the
+  emergency response while open with no transfer tried (unless the caller hung up first); a same-day call neither transferred nor left as a message; the
   agent saying "I've passed your message" or "I've passed that request" with nothing recorded; the same refused tool
   call three or more times; a call that ended before the agent finished.
 - **A grade by Claude** (`review.use_claude`, on by default): the transcript and the agent's actions go to Claude with
@@ -707,14 +709,15 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 467 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 477 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, and the startup warning for sample values.
   - **Red flags:** a must-match and a must-not-match list of cat phrasings (such as "he stopped breathing" matching
-    while "no straining in the litter box" doesn't), "no blood" after vomiting not firing, past history not firing, the 58 labeled lines in
+    while "no straining in the litter box" doesn't; "no longer breathing", "I don't think he's breathing", "not
+    able to stand" and "not responding" matching while "not responding to the antibiotics" doesn't), "no blood" after vomiting not firing, past history not firing, the 58 labeled lines in
     `bench/clef/cases.jsonl`, and cat words such as kitten, kitty and feline.
   - **Clef emergency check:** the Cloudflare request (account, token, the last lines of the call, the triage list) and
     reply envelope, thresholds, its urgency choice vetoing a middling score (and a near-certain score needed when it says routine), goodbye lines not sent, every vote logged, off unless configured, a flag before the reply (reply dropped, emergency transfer), a

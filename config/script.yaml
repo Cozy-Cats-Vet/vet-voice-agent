@@ -274,12 +274,17 @@ red_flags:
   # VET SIGN-OFF NEEDED: these lists were tightened in review (fewer false alarms from calm answers,
   # more cat emergencies caught). tests/test_red_flags.py lists phrases that must and must not match.
   # Broadened Dec 2026 after the Clef comparison (bench/clef): the 58 lines in bench/clef/cases.jsonl must also pass.
+  # Pre-merge review (Dec 2026) added "no longer breathing", "doesn't seem to be breathing", "not able to stand",
+  # "not responding" (but not "not responding to ..."), "not conscious" and "not waking up".
   # An optional second check (settings.yaml "clef") scores every caller line against triage.emergency below.
   - id: "breathing"
     patterns:
       - "can'?t breathe"
       - "not breathing"
       - "stopped breathing"
+      - "no longer breathing"
+      - "(doesn'?t|does not|don'?t|do not) (seem|look|appear) (to be|like (he'?s|she'?s|it'?s|they'?re)) breathing"
+      - "(don'?t|do not) think (he|she|it|they)('?s| is| are) breathing"
       - "struggling to breathe"
       - "trouble breathing"
       - "choking"
@@ -295,7 +300,7 @@ red_flags:
       - "breathing (is |seems |looks )?(really |very |so |super )?(fast|hard|heavy|heavily|rapidly|quickly)"
       - "(sides|belly|chest|stomach) (are |is )?heaving"
   - id: "collapse"
-    patterns: ["collapsed", "unresponsive", "won'?t wake", "passed out", "(can'?t|won'?t|isn'?t able to|unable to) (stand|get up)", "went limp", "(is|'s|are|be) dying\\b(?! to)"]
+    patterns: ["collapsed", "unresponsive", "won'?t wake", "passed out", "(can'?t|won'?t|isn'?t able to|unable to) (stand|get up)", "(not|isn'?t|is not) able to (stand|get up)", "went limp", "(not|isn'?t|is not) (responding|responsive)\\b(?! to)", "(not|isn'?t|is not) (conscious|waking up)", "(is|'s|are|be) dying\\b(?! to)"]
   - id: "seizure"
     patterns: ["seizure", "seizing", "convulsing", "fitting", "(had|having|has|have) (a )?fits?\\b", "paddling", "(shaking|twitching|jerking|trembling) all over"]
   - id: "trauma"
