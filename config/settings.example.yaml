@@ -123,7 +123,9 @@ review:
   # said it passed on but never recorded, the same refused tool call over and over, a call that ended early), then a
   # grade by Claude against the script's rules, decision rules and triage lists. Findings go into the call record
   # under "review"; the portal marks the call "Needs review" and has a filter for them. The transcript and the
-  # agent's actions go to Claude (ANTHROPIC_API_KEY); about a cent a call on Sonnet 5.5.
+  # agent's actions go to Claude (ANTHROPIC_API_KEY). Cost: about 1-2 cents a call on Sonnet 5.5; at most ~$10-20 a
+  # month even if the agent took all ~1,070 inbound calls; claude-haiku-5-5 is ~$1 a month; use_claude: false is free.
+  # See README "After-call review" for the working.
   # Past calls: python -m vetagent review --days 7   (--no-claude for the free checks only)
   enabled: false
   use_claude: true                 # false: only the free checks in code, nothing sent anywhere
