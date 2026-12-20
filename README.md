@@ -4,7 +4,7 @@ The agent registers to the clinic PBX as an ordinary SIP extension. When the fro
 
 1. Looks the caller up in the practice-management system (NectarVet) by caller ID.
 2. Greets them right away, by name if they're on file.
-3. Holds a conversation driven by `config/script.yaml`: picks the matching flow (sick pet, appointment, refill, general), asks that flow's questions, and follows the guidance written for each one.
+3. Holds a conversation driven by `config/script.yaml`: picks the matching flow (end of life, sick pet, cancel or reschedule, appointment, refill, general), asks that flow's questions, and follows the guidance written for each one.
 4. Watches for emergencies in up to three ways: red-flag phrases checked in code on every utterance, an optional
    second check by Cloudflare's Clef decision model on every utterance, and the model's own triage.
 5. Takes appointment requests and messages, transfers to staff when needed, and logs the call to the client's NectarVet record.
@@ -511,7 +511,7 @@ the number of tool calls shouldn't fail the build).
 catches (open, closed, lunch, Christmas, a failed transfer, a failed transfer at lunch, a caller asking which hospital, a routine call that turns into one), emergencies only
 Claude or Clef can catch (`model_only`), calm answers that must not become emergencies ("no blood", past history,
 good news), same-day problems in every clinic state (open, lunch, Saturday, just after closing, Christmas, a transfer
-nobody answers), routine problems, booking and appointment requests (surgery, a new client, a cancellation), messages
+nobody answers), routine problems, booking and appointment requests (surgery, a new client), cancelling or rescheduling (open, lunch, closed), messages
 (records, billing, a withheld number, a pet sitter, two reasons in one call), general questions, asking for a person
 (open, lunch, closed), end of life, and cats only. Only list what the clinic has decided is correct.
 
@@ -582,6 +582,17 @@ Still to confirm in the sandbox (marked `VERIFY` in the code): the phone format 
 - Expose selected NectarVet tools to Claude through the API's MCP connector, for open-ended questions ("when is Miso's next appointment?"). Limit it to an allowlist of read-only tools.
 
 I'd recommend doing the first, and the second only where it clearly helps.
+
+## Cancelling or rescheduling
+
+The clinic wants a person to handle every cancellation and reschedule, so the agent never changes an appointment
+itself. The `change_appointment` flow in `script.yaml` asks only which cat, and never reads out the appointment's date
+or time. **While the clinic is open** the agent says the transfer sentence and transfers the call (`transfer_to_staff`,
+urgency `routine`). **At lunch, when closed, or if the transfer isn't answered** (and the caller doesn't want to try again) it takes a message to the front desk
+with the cat, which appointment the caller means in their words, cancel or move, and any days and times that would
+work instead. It doesn't offer open times or create appointment requests on these calls. The lunch and after-hours
+cases are enforced in code (`transfer_to_staff` is refused then, with the message to say); the rest is in the flow's
+wording and is checked by the `ap_cancel`, `ap_reschedule_lunch` and `ap_cancel_closed` scenarios.
 
 ## Same-day problems
 
@@ -783,7 +794,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 490 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 491 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
     transfer again, what the desk sees and hears about the caller being transferred, the transfer/hang-up race.
@@ -814,7 +825,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
     check, records from two calls in the same second, and the Script page (check vs save, invalid YAML, repeated
     keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save), and the
     Live page (the agent's status file, stale or stopped agent, the feed, ringback tone, an emergency shown at once).
-  - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
+  - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, the cancel-or-reschedule flow going to a person, and the
     consistency runner (scoring, pinned clock, includes/excludes rules, tags, a scripted line ending a voice message, the scenario bank's size and its red
     flags matching the phrase list).
   - **Holidays and lunch:** closed all day on a holiday, next opening skips holidays, emergencies only at lunch, an

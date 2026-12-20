@@ -100,3 +100,13 @@ def test_prompt_has_decision_rules_phrases_and_examples(script):
     example = script.examples[0].exchange
     positions = [example.find(k) for k in keyword.values()]
     assert -1 not in positions and positions == sorted(positions), positions
+
+
+def test_cancel_and_reschedule_go_to_a_person(script):
+    """The clinic's rule: cancellations and reschedules are handled by staff (transfer while open, else a message)."""
+    ids = [f.id for f in script.flows]
+    assert "change_appointment" in ids
+    assert ids.index("change_appointment") < ids.index("appointment")  # the first matching flow wins
+    flow = next(f for f in script.flows if f.id == "change_appointment")
+    assert "transfer_to_staff" in flow.completion and "take a" in flow.completion and "message" in flow.completion
+    assert "Don't cancel, move or book anything yourself" in flow.completion
