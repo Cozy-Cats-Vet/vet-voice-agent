@@ -53,12 +53,16 @@ class FakeSink:
 
 class FakeControl:
     def __init__(self, transfer_ok=True):
-        self.transfer_ok = transfer_ok
+        self.transfer_ok = transfer_ok  # True/False, or a list: one result per attempt
         self.transfers = []
+        self.handoffs = []
         self.hung_up = False
 
-    async def transfer(self, target):
+    async def transfer(self, target, announce=b"", display="", number=""):
         self.transfers.append(target)
+        self.handoffs.append({"announce": announce, "display": display, "number": number})
+        if isinstance(self.transfer_ok, list):
+            return self.transfer_ok.pop(0)
         return self.transfer_ok
 
     async def hangup(self):
@@ -224,11 +228,12 @@ async def test_failed_transfer_falls_back_to_assistant(settings, script, pims, f
     await say(stt, "Can I talk to a real person")
     await asyncio.sleep(0.1)
     assert control.transfers == ["sip:6000@pbx"]
-    assert session.state.transfer_failed  # later same-day requests become messages, not another transfer
+    assert session.state.transfer_failed
     assert "take a message" in tts.spoken[-1]
     # The failure note went in as a mid-conversation system message after the tool result.
     last = claude.requests[1]["messages"]
-    assert last[-1]["role"] == "system" and "did not go through" in last[-1]["content"]
+    assert last[-1]["role"] == "system" and "didn't pick up" in last[-1]["content"]
+    assert "try the team again" in last[-1]["content"]
     await session.caller_hung_up()
     assert pims.communications[0].outcome == "caller hung up"
 
@@ -298,3 +303,75 @@ async def test_shared_phone_names_nobody_until_first_name(pims):
         assert name not in text
     text, err = await ex.run("lookup_client", {"phone": "410-555-0142", "first_name": "sam"})
     assert not err and "Tofu" in text and state.client.id == "C9"
+
+
+async def test_unanswered_transfer_can_be_tried_again(settings, script, pims, fake_claude_factory, monkeypatch, tmp_path):
+    """Attended transfer: nobody answers, the caller asks to try again, and the second ring is answered.
+    The Live page follows along: ringing, back to talking with one attempt, then handed to staff."""
+    from vetagent.live import LiveCalls, read_status
+
+    monkeypatch.setattr(type(script), "is_open", lambda self, at=None: True)
+    claude = fake_claude_factory(
+        [
+            message(text_block("Okay, I'll connect you with a member of our team now. One moment."),
+                    tool_block("transfer_to_staff", {"reason": "Caller asked for a person", "urgency": "routine"})),
+            message(text_block("Sorry, the team didn't pick up. Would you like to leave a message, or should I try again?")),
+            message(text_block("Okay, I'll try them again now. One moment."),
+                    tool_block("transfer_to_staff", {"reason": "Caller asked for a person", "urgency": "routine"})),
+        ]
+    )
+    session, stt, tts, control = make_session(settings, script, pims, claude, transfer_ok=[False, True])
+    live = LiveCalls(tmp_path / "live.json")
+    session.live, session.call_ref = live, "call-1"
+    live.add("call-1", "4105550142")
+    await session.start()
+    await say(stt, "Can I talk to a real person")
+    await asyncio.sleep(0.1)
+    call = read_status(tmp_path / "live.json")["calls"][0]
+    assert call["status"] == "talking" and call["transfer_attempts"] == 1 and call["urgency"] == "routine"
+    assert "try again" in tts.spoken[-1]
+    await say(stt, "Please try again")
+    await asyncio.sleep(0.1)
+    assert control.transfers == ["sip:6000@pbx", "sip:6000@pbx"]
+    assert session.outcome.startswith("transferred")
+    assert [a["ok"] for a in session.state.actions if a["kind"] == "transfer"] == [False, True]
+
+
+async def test_live_page_shows_an_emergency_at_once(settings, script, pims, fake_claude_factory, monkeypatch, tmp_path):
+    from vetagent.live import LiveCalls, read_status
+
+    monkeypatch.setattr(type(script), "is_open", lambda self, at=None: True)
+    claude = fake_claude_factory([message(text_block("Okay."))])
+    session, stt, tts, control = make_session(settings, script, pims, claude, transfer_ok=True)
+    live = LiveCalls(tmp_path / "live.json")
+    session.live, session.call_ref = live, "call-1"
+    live.add("call-1", "4105550142")
+    await session.start()
+    await say(stt, "She's having a seizure")
+    await asyncio.sleep(0.1)
+    calls = read_status(tmp_path / "live.json")["calls"]
+    assert calls[0]["urgency"] == "emergency" and calls[0]["red_flags"] == 1
+    assert session.state.urgency == "emergency"
+
+
+async def test_desk_hears_who_is_being_transferred(settings, script, pims, fake_claude_factory, monkeypatch):
+    """Attended transfer: the desk phone shows the client and urgency, and staff hear one line before the caller."""
+    monkeypatch.setattr(type(script), "is_open", lambda self, at=None: True)
+    claude = fake_claude_factory([
+        message(text_block("Since Miso should be seen today, I'll connect you with our team now. One moment."),
+                tool_block("transfer_to_staff", {"reason": "Miso vomiting since this morning", "urgency": "same_day"})),
+    ])
+    from vetagent.config import SipSettings
+
+    settings.sip = SipSettings(registrar="pbx", domain="pbx", username="6100", transfer_target="sip:6000@pbx")
+    session, stt, tts, control = make_session(settings, script, pims, claude)
+    await session.start()
+    await say(stt, "Miso keeps throwing up")
+    await asyncio.sleep(0.1)
+    [h] = control.handoffs
+    agent = script.clinic.agent_name
+    assert h["display"] == f"{agent}: Dana Morales, same day" and h["number"] == "4105550142"
+    assert h["announce"]  # synthesized before ringing
+    intro = next(a for a in session.state.actions if a["kind"] == "transfer_introduction")["text"]
+    assert intro == (f"Hi, it's {agent} with a transfer: Dana Morales, same day. Miso vomiting since this morning. "
+                     "Connecting you now.")

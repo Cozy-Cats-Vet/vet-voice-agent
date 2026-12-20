@@ -98,3 +98,8 @@ button.secondary { background:#fff; color:#22303f; border-color:#c9ced6; }
 .review > li { border-left:3px solid var(--sub); padding:4px 10px; margin:6px 0; }
 .review > li.high { border-color:var(--red); } .review > li.medium { border-color:#e0a100; }
 .correction label { display:block; margin:6px 0; } .correction textarea { width:100%; }
+.live-calls { width:100%; border-collapse:collapse; margin-top:.8rem; }
+.live-calls th, .live-calls td { text-align:left; padding:.4rem .6rem; border-bottom:1px solid #e5e7eb; }
+.live-calls td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.live-calls tr.ringing { background:var(--amber-bg); }
+.live-calls tr.emergency { background:var(--red-bg); }

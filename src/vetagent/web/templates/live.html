@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Live{% endblock %}
+{% block head %}<script src="{{ url_for('static', path='live.js') }}" defer></script>{% endblock %}
+{% block body %}
+<h1>Live</h1>
+<p class="sub">Calls the agent has right now, how long each has been connected, and any that are same-day or an emergency. Updates every few seconds.</p>
+
+<div class="card callpop-bar">
+  <span id="lv-agent" class="badge">Checking...</span>
+  <span id="lv-detail" class="sub"></span>
+</div>
+
+<table class="live-calls">
+  <thead><tr><th>Urgency</th><th>Connected</th><th>Caller</th><th>Client</th><th>Now</th><th>Front desk tried</th></tr></thead>
+  <tbody id="lv-calls"></tbody>
+</table>
+<p id="lv-empty" class="empty">No calls on the agent right now.</p>
+{% endblock %}
