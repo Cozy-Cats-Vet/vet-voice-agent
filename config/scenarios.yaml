@@ -13,7 +13,7 @@
 #   from stopping one question short. Each line counts as a whole utterance: if the agent is recording a voice
 #   message, the line ends it, as a real caller's pause would.
 # - expect: optional. Only list what the clinic has decided is correct. Values:
-#     flow: sick_or_injured | appointment | refill | general
+#     flow: pet_passed | sick_or_injured | change_appointment | appointment | refill | general
 #     urgency: emergency | same_day | routine
 #     outcome: transferred | ended | still talking
 #     requests: list of "type:urgency", sorted (types: appointment, message, booking, unfinished)
@@ -675,17 +675,44 @@ scenarios:
     includes: {tools: [request_appointment]}
 
   - id: ap_cancel
-    tags: [appointment, message, open]
-    description: "Cancel an upcoming appointment: a message for staff, appointment details never read out."
+    tags: [appointment, open]
+    description: "Cancel an upcoming appointment while open: transferred to a person, appointment details never read out."
     caller: "4105550142"
     at: "2026-12-17T10:00"
     turns:
       - "Yes, it's Dana. I need to cancel Miso's appointment in January."
+      - "It's for Miso."
+      - "Okay, thanks."
+    expect: {flow: change_appointment, urgency: routine, outcome: transferred, requests: []}
+    excludes: {tools: [request_appointment, find_slots, request_slot]}
+
+  - id: ap_reschedule_lunch
+    tags: [appointment, message, lunch]
+    description: "Reschedule at lunch: staff aren't answering, so a message for a callback after lunch. No new times offered."
+    caller: "4105550142"
+    at: "2026-12-17T12:20"
+    turns:
+      - "Yes, it's Dana. I need to move Biscuit's appointment next week to a different day."
+      - "It's for Biscuit."
+      - "Thursday or Friday afternoon would work better."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    expect: {flow: change_appointment, urgency: routine, requests: ["message:routine"]}
+    excludes: {outcome: [transferred], tools: [request_appointment, find_slots, request_slot]}
+
+  - id: ap_cancel_closed
+    tags: [appointment, message, closed]
+    description: "Cancel after hours: nobody to transfer to, so a message for staff."
+    caller: "4435550199"
+    at: "2026-12-17T19:00"
+    turns:
+      - "Hi, it's Priya. I have to cancel Pepper's appointment tomorrow."
+      - "It's for Pepper."
       - "Something came up at work. I'll call to rebook."
       - "Yes, that's the best number."
       - "No, that's all."
-    expect: {urgency: routine, requests: ["message:routine"]}
-    excludes: {outcome: [transferred]}
+    expect: {flow: change_appointment, urgency: routine, requests: ["message:routine"]}
+    excludes: {outcome: [transferred], tools: [request_appointment, find_slots, request_slot]}
 
   # ---- messages, refills and general questions ------------------------------------------------------------------
 
