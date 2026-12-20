@@ -113,8 +113,13 @@ class Clinic(BaseModel):
     hours: dict[str, str] = Field(default_factory=dict)
     holidays: list[Holiday] = Field(default_factory=list)  # closed all day, like after hours
     lunch_break: LunchBreak | None = None  # only emergencies are transferred during it
-    emergency_referral: str = ""  # filled in from emergency_hospital when that is set
+    emergency_referral: str = ""  # filled in from emergency_hospital or emergency_website when one is set
     emergency_hospital: EmergencyHospital | None = None
+    # Instead of one hospital: a web page listing the emergency hospitals the clinic refers to. Callers are told to
+    # go to an emergency hospital and given the address, spoken as emergency_website_say. Used when no
+    # emergency_hospital is set.
+    emergency_website: str = ""  # e.g. "https://cozycats.vet/emergencies"
+    emergency_website_say: str = ""  # how it is spoken, e.g. "cozy cats dot vet slash emergencies"
     services: list[str] = Field(default_factory=list)
     species_seen: list[str] = Field(default_factory=list)
     policies: list[str] = Field(default_factory=list)
@@ -122,8 +127,16 @@ class Clinic(BaseModel):
     @model_validator(mode="after")
     def _referral_from_hospital(self):
         h = self.emergency_hospital
-        if h and h.name and not self.emergency_referral:
+        if self.emergency_referral:
+            return self
+        if h and h.name:
             self.emergency_referral = ", ".join(x for x in (h.name, h.address, h.hours, h.phone) if x)
+        elif self.emergency_website:
+            say = self.emergency_website_say or self.emergency_website
+            self.emergency_referral = (
+                f"go to an emergency animal hospital right away; the clinic's website lists the ones nearby at "
+                f"{self.emergency_website} (say it as \"{say}\"). Never name a hospital or give a phone number for one."
+            )
         return self
 
 
@@ -176,6 +189,12 @@ class EmergencyResponse(BaseModel):
         "I'm sorry, I couldn't reach our team. Please take your cat to {er_name} right away. "
         "They're at {er_address}, and their number is {er_phone}. Again, that's {er_phone}."
     )
+    # The same during the lunch break. The clinic doesn't send callers to an emergency hospital at lunch, so the
+    # caller leaves an urgent message instead (urgency emergency, flagged for an immediate callback).
+    say_when_transfer_fails_lunch: str = (
+        "I'm sorry, I couldn't reach our team right now. I'll take an urgent message, and they'll call you back "
+        "as soon as possible."
+    )
 
 
 class Fallbacks(BaseModel):
@@ -186,7 +205,7 @@ class Fallbacks(BaseModel):
     trouble_open: str = "I'm sorry, I'm having trouble on my end. Let me connect you with our team."
     trouble_closed: str = (
         "I'm sorry, I'm having trouble on my end, and our office is closed. If your cat needs urgent care, "
-        "please call {er_name} at {er_phone}. Otherwise, please leave a message, and our team will call you "
+        "please {er_call}. Otherwise, please leave a message, and our team will call you "
         "back after we open {next_open}."
     )
     cant_help_open: str = "I'm sorry, I'm not able to help with that myself. Let me connect you with our team."
@@ -195,13 +214,17 @@ class Fallbacks(BaseModel):
         "and our team will call you back after we open {next_open}."
     )
     nobody_available: str = (
-        "I'm sorry, no one is available right now. If your cat needs urgent care, please call {er_name} at "
-        "{er_phone}. Otherwise, please leave a message, and our team will call you back as soon as they can."
+        "I'm sorry, no one is available right now. If your cat needs urgent care, please {er_call}. "
+        "Otherwise, please leave a message, and our team will call you back as soon as they can."
     )
+    # Lunch lines never send callers to an emergency hospital (the clinic's rule): they leave a message instead.
     trouble_lunch: str = (
-        "I'm sorry, I'm having trouble on my end, and our team is on their lunch break. If your cat needs urgent "
-        "care, please call {er_name} at {er_phone}. Otherwise, please leave a message, and our team will call you "
-        "back after lunch, once we're back at {lunch_end}."
+        "I'm sorry, I'm having trouble on my end, and our team is on their lunch break. Please leave a message, "
+        "and if it's urgent, say so, and our team will call you back as soon as they can."
+    )
+    nobody_available_lunch: str = (
+        "I'm sorry, no one is available right now. Please leave a message, and if it's urgent, say so, and our "
+        "team will call you back as soon as they can."
     )
     cant_help_lunch: str = (
         "I'm sorry, I'm not able to help with that myself, and our team is on their lunch break. Please leave a "
@@ -409,7 +432,15 @@ class Script(BaseModel):
     # ---- helpers -----------------------------------------------------------
 
     def fill(self, template: str, **extra: str) -> str:
-        h = self.clinic.emergency_hospital or EmergencyHospital()
+        c = self.clinic
+        h = c.emergency_hospital or EmergencyHospital()
+        website = c.emergency_website_say or c.emergency_website
+        if h.name and h.phone:
+            er_call = f"call {h.name} at {spell_digits(h.phone)}"
+        elif website:
+            er_call = f"go to an emergency animal hospital right away. Our website lists the ones near us, at {website}"
+        else:
+            er_call = "go to the nearest emergency animal hospital right away"
         values = {
             "clinic_name": self.clinic.name,
             "agent_name": self.clinic.agent_name,
@@ -418,6 +449,8 @@ class Script(BaseModel):
             "er_address": h.address,
             "er_hours": h.hours,
             "er_phone": spell_digits(h.phone) if h.phone else "",
+            "er_website": website,
+            "er_call": er_call,
             "emergency_referral": self.clinic.emergency_referral,
             "lunch_end": _spoken_time(self.clinic.lunch_break.end_time()) if self.clinic.lunch_break else "",
             **extra,
@@ -469,7 +502,9 @@ class Script(BaseModel):
         out = []
         h = self.clinic.emergency_hospital
         if not (h and h.name and h.phone):
-            out.append("clinic.emergency_hospital is not set: after-hours emergencies have no referral")
+            if not self.clinic.emergency_website:
+                out.append("neither clinic.emergency_hospital nor clinic.emergency_website is set: after-hours "
+                           "emergencies have no referral")
         elif "555" in re.sub(r"\D", "", h.phone)[3:6] or "PLACEHOLDER" in h.name.upper():
             out.append(f"clinic.emergency_hospital looks like sample data ({h.name}, {h.phone})")
         if self.clinic.name.lower().startswith("example") or "555" in re.sub(r"\D", "", self.clinic.phone)[3:6]:
@@ -641,7 +676,9 @@ class Script(BaseModel):
             "\n<emergencies>\nIf the caller describes anything at the emergency level, stop routine questions. "
             "If the clinic is open (including the lunch break), briefly say you're connecting them and call "
             "transfer_to_staff with urgency \"emergency\". If the clinic is closed, give the after-hours emergency referral clearly, offer to "
-            "repeat it, and do not keep them on the line longer than needed.\n</emergencies>"
+            "repeat it, and do not keep them on the line longer than needed. During the lunch break never tell the "
+            "caller to go to an emergency hospital or give the emergency referral: if the emergency transfer doesn't "
+            "go through, take an urgent message with take_message (urgency emergency).\n</emergencies>"
         )
 
         out.append(
