@@ -1,5 +1,5 @@
 # Unit tests on every pull request and push. The live scenario check (real Claude, paid) runs only when started by
-# hand: Actions > tests > Run workflow. See README "Automated checks".
+# hand: Actions > tests > Run workflow. See docs/technical.md "Automated checks".
 name: tests
 
 on:

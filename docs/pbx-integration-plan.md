@@ -1,7 +1,7 @@
 # Plan: bring the PBX call-pop into vet-voice-agent
 
 > **Status (Dec 2026): built.** This is the original plan, kept for the record. How it works and how to set it up:
-> [callpop.md](callpop.md) and the README's "Call pop setup". Where the build differs from the plan below:
+> [callpop.md](callpop.md) and "Call pop setup" in [technical.md](technical.md#call-pop-setup). Where the build differs from the plan below:
 > - Call pop runs inside the portal (`python -m vetagent web`, compose service `portal`), not as its own `callpop`
 >   service on port 8765, and the page gets calls over Server-Sent Events (`/callpop/events`), not a WebSocket.
 > - The AMI client is a small asyncio one (`callpop/ami.py`); panoramisk and the fallback manager weren't kept.

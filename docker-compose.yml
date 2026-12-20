@@ -13,7 +13,7 @@ services:
     command: ["run"]                 # or ["sip-test"] for the no-cloud beep/echo/transfer check
 
   # The staff portal (python -m vetagent web): calls list, messages, script editor, call pop, and the staff-call
-  # transcriber (calllog in settings.yaml). Put the clinic's reverse proxy in front of it; see README.
+  # transcriber (calllog in settings.yaml). Put the clinic's reverse proxy in front of it; see docs/technical.md.
   portal:
     build:
       context: .

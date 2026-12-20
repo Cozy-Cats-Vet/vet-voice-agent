@@ -483,7 +483,7 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         # marks). Without a Host check, a site that rebinds its DNS name to the proxy can read and post through a
         # clinic browser.
         logging.getLogger("vetagent.web").warning(
-            "web.allowed_hosts is empty: set it to the portal's own name (see README, Access)")
+            "web.allowed_hosts is empty: set it to the portal's own name (see docs/technical.md, Access)")
     middleware = [Middleware(SecurityHeadersMiddleware)]
     if settings.web.allowed_hosts:  # refuse requests for other host names (DNS rebinding, stray proxies)
         middleware.insert(0, Middleware(TrustedHostMiddleware, allowed_hosts=settings.web.allowed_hosts))

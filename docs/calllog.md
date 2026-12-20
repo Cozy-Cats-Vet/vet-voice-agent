@@ -59,7 +59,7 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
    (see below). Otherwise the backfill scan sends the last `backfill_months` of audio to Deepgram first, and the
    import then skips those calls as already there: you pay twice and lose the old transcripts.
 6. `docker compose up -d --build portal`, then watch `/staff/pending` fill and empty.
-7. The portal now shows staff conversations: set `web.allowed_hosts` and a sign-in at the proxy (README, Access).
+7. The portal now shows staff conversations: set `web.allowed_hosts` and a sign-in at the proxy ([technical.md](technical.md#call-records-page), Access).
 
 ### Bringing over the old transcripts
 
