@@ -544,7 +544,7 @@ The Call pop page is off until `callpop.enabled` is true. Short version (details
 1. On the UCM, add an AMI user for the portal with `read = call,cdr` and no write permissions, and put its password
    in `.env` as `AMI_SECRET`.
 2. In `settings.yaml`, fill in `callpop`: `enabled: true`, `ami_host`, `ami_username`, and `watch_trunks` (every
-   inbound call on those trunks, once per call; usually what you want) and/or `watch_extension`.
+   inbound call on those trunks, once per call; usually what you want) or `watch_extension` (a call matching both pops twice).
 3. Set `record_url` to a NectarVet client address with the client's id replaced by `{client_id}`.
 4. Serve the portal over **https** through the proxy (browsers only allow desktop notifications there), open
    `/callpop` on each front-desk computer and press **Turn on desktop notifications**.

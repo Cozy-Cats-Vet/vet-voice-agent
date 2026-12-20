@@ -183,6 +183,7 @@ calllog:
   #
   # Rarely changed (defaults shown):
   # deepgram_model: "nova-3"
+  # language: "en-US"               # language Deepgram transcribes staff calls in
   # min_seconds: 2                   # shorter recordings (hang-ups) are skipped
   # max_attempts: 3                  # Deepgram/Claude failures are retried this many times in all,
   # retry_after_s: 300               #   this long apart, then wait for "Try again" on /staff/pending
