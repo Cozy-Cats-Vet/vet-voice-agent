@@ -67,6 +67,7 @@ src/vetagent/web/           staff portal: calls, messages, script editor, call p
 src/vetagent/callpop/       call pop: AMI watcher and caller lookup for the portal's /callpop page
 src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -> Claude summary (docs/calllog.md)
 src/vetagent/consistency.py replays config/scenarios.yaml through Claude and scores the decisions
+src/vetagent/review.py      after-call review of the agent's calls: checks in code plus a grade by Claude
 .github/workflows/tests.yml pytest on every PR; the scenario check on decision changes and weekly
 ```
 
@@ -188,6 +189,7 @@ python -m vetagent lookup 4105550142       # check the PIMS lookup
 python -m vetagent nectarvet-note-types    # list NectarVet communication note types
 python -m vetagent nectarvet-appointment-types  # appointment type ids for booking.types
 python -m vetagent consistency --runs 5    # replay config/scenarios.yaml through Claude 5x each; compare decisions
+python -m vetagent review --days 7         # review the agent's past calls (checks in code + Claude)
 python -m vetagent test-alert after_hours   # post a test alert to the after-hours Chat space
 python -m vetagent web                     # call records page (serve it behind the reverse proxy)
 python -m vetagent calllog status          # staff calls: what is queued, failed or waiting for a summary
@@ -601,6 +603,8 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
 - **Staff calls** (`calllog`, off by default): recordings of calls staff answered go to Deepgram with model-training
   opt-out and card-number masking, and their transcripts (never audio) go to Claude for a summary. The portal then
   shows whole staff conversations, so keep it limited to clinic computers. See [docs/calllog.md](docs/calllog.md).
+- **After-call review** (`review`, off by default): with `use_claude` on, each agent call's transcript and actions
+  (as in the call record) go to Claude for a grade. No audio and no records data beyond what the call record holds.
 
 ## Booking (requests wait for staff approval)
 
@@ -631,6 +635,23 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 - whether NectarVet notifies the client when staff approve, or whether staff need to follow up
 - the appointment permissions the key needs
 
+## After-call review
+
+With `review.enabled`, the portal reviews each of the agent's calls about a minute after it ends
+(`src/vetagent/review.py`), in two parts:
+- **Checks in code** (free, nothing sent anywhere): an emergency without the emergency response or a transfer; an
+  emergency response while open with no transfer tried; a same-day call neither transferred nor left as a message; the
+  agent saying "I've passed your message" or "I've passed that request" with nothing recorded; the same refused tool
+  call three or more times; a call that ended before the agent finished.
+- **A grade by Claude** (`review.use_claude`, on by default): the transcript and the agent's actions go to Claude with
+  the script's `rules`, `decision_rules` and triage lists, and it returns findings as JSON (severity, the rule, the
+  words that show it, what should have happened) and the urgency the triage lists give. When that urgency differs from
+  the one recorded, a finding is added in code.
+
+The result is saved in the call record under `review`. A call with any high or medium finding shows a **Needs review**
+chip, the call list has a **Needs review** filter, and the call page has an **After-call review** card. To review past
+calls: `python -m vetagent review --days 7` (`--no-claude` for the checks in code only, `--force` to review again).
+
 ## Automated checks
 
 `.github/workflows/tests.yml` runs on GitHub:
@@ -649,7 +670,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 421 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 435 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
@@ -682,6 +703,9 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
     flags matching the phrase list).
   - **Holidays and lunch:** closed all day on a holiday, next opening skips holidays, emergencies only at lunch, the
     lunch callback wording, and invalid dates or times refused (also on the Script page).
+  - **After-call review:** each check in code, the grading prompt and schema, saving findings (most severe first),
+    a failed grade, records skipped while fresh or reviewed, the background worker, and the portal's chip, filter and
+    card.
   - **Call pop:** AMI login and refused logins, a silent connection dropped, a bad event not dropping it, which AMI events pop (trunk or extension, one pop
     per call until hang-up, outbound never), the caller lookup arriving after the pop, the live page and its
     script policy, the test button's cross-site check, and a tab that falls behind reconnecting.

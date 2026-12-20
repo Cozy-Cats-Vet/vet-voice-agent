@@ -114,7 +114,7 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
             "q": p.get("q", "").strip()[:100],
             "urgency": p.get("urgency", "") if p.get("urgency") in ("emergency", "same_day", "routine") else "",
             "outcome": p.get("outcome", "") if p.get("outcome") in ("transferred", "completed", "hung up", "staff",
-                                                                    "agent") else "",
+                                                                    "agent", "review") else "",
             "from": p.get("from", ""),
             "to": p.get("to", ""),
         }
@@ -337,9 +337,26 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
             cp = settings.callpop
             staff_ami = AmiClient(cp.ami_host, cp.ami_port, cp.ami_username, cp.ami_secret, calllog.on_ami_event)
 
+    reviewer = None
+    if settings.review.enabled:
+        from ..review import ReviewWorker
+        from ..script import load_script as _load_script
+
+        rv = settings.review
+        review_client = None
+        if rv.use_claude:
+            import anthropic
+
+            review_client = anthropic.AsyncAnthropic(max_retries=2, timeout=120)
+        review_script = settings.resolve(settings.script)
+        reviewer = ReviewWorker(settings.resolve(settings.call_log_dir), lambda: _load_script(review_script),
+                                review_client, rv.model, rv.effort, rv.interval_s)
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
         ami_task = None
+        if reviewer is not None:
+            reviewer.start()
         if callpop:
             await callpop.start()
         if own_calllog:
@@ -357,6 +374,8 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
                 await calllog.stop()
             if callpop:
                 await callpop.stop()
+            if reviewer is not None:
+                await reviewer.stop()
 
     if (callpop is not None or calllog is not None) and not settings.web.allowed_hosts:
         logging.getLogger("vetagent.web").warning(
@@ -368,6 +387,7 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
     app = Starlette(routes=routes, middleware=middleware, lifespan=lifespan)
     app.state.callpop = callpop
     app.state.calllog = calllog
+    app.state.reviewer = reviewer
     return app
 
 

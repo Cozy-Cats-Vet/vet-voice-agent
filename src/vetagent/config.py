@@ -132,6 +132,16 @@ class CallPopSettings(BaseModel):
     test_button: bool = False  # a "Test pop" button on the page that fakes a call (no phone needed)
 
 
+class ReviewSettings(BaseModel):
+    """Review of the agent's own calls after they end (review.py): free checks in code, plus a grade by Claude."""
+
+    enabled: bool = False  # runs in `python -m vetagent web`; transcripts go to Claude (ANTHROPIC_API_KEY)
+    use_claude: bool = True  # false: only the free checks in code
+    model: str = "claude-sonnet-5-5"
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
+    interval_s: float = 60  # how often new call records are looked for (each must be at least a minute old)
+
+
 class CallLogSettings(BaseModel):
     """Staff calls (the old call-log project): transcribe and summarize every recording the UCM writes to the NAS.
 
@@ -209,6 +219,7 @@ class Settings(BaseModel):
     alerts: AlertSettings = Field(default_factory=AlertSettings)
     callpop: CallPopSettings = Field(default_factory=CallPopSettings)
     calllog: CallLogSettings = Field(default_factory=CallLogSettings)
+    review: ReviewSettings = Field(default_factory=ReviewSettings)
     script: str = "config/script.yaml"
     call_log_dir: str = "logs/calls"
     keep_call_records_days: int = 0  # 0 = keep forever; otherwise records and audio older than this are deleted

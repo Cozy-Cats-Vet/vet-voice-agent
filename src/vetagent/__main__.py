@@ -34,6 +34,10 @@ def main(argv: list[str] | None = None) -> int:
     con.add_argument("--fail-on", choices=["any", "expected"], default="any",
                      help="exit non-zero when a scenario varies or misses expectations (any), or only when it "
                           "misses expectations (expected)")
+    rv = sub.add_parser("review", help="review the agent's past calls: checks in code, plus Claude unless --no-claude")
+    rv.add_argument("--days", type=float, default=7, help="records from the last this many days")
+    rv.add_argument("--force", action="store_true", help="review again records that already have a review")
+    rv.add_argument("--no-claude", action="store_true", help="only the free checks in code")
     sub.add_parser("web", help="serve the call-records page (put it behind the reverse proxy)")
     sub.add_parser("nectarvet-note-types", help="list the clinic's NectarVet communication note types")
     sub.add_parser("nectarvet-appointment-types", help="list NectarVet appointment types (ids for booking.types)")
@@ -91,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "consistency":
         return asyncio.run(_consistency_command(settings, args))
+    if args.cmd == "review":
+        return asyncio.run(_review_command(settings, args))
 
     if args.cmd == "calllog":
         return _calllog_command(settings, args)
@@ -222,6 +228,30 @@ async def _consistency_command(settings, args) -> int:
     if args.fail_on == "expected":
         return 0 if all(s["as_expected"] for s in summaries) else 1
     return 0 if all(s["consistent"] and s["as_expected"] for s in summaries) else 1
+
+
+async def _review_command(settings, args) -> int:
+    from .review import pending, review_record
+    from .script import load_script
+
+    script = load_script(settings.resolve(settings.script))
+    client = None
+    if not args.no_claude:
+        import anthropic
+
+        client = anthropic.AsyncAnthropic(max_retries=2, timeout=120)
+    paths = pending(settings.resolve(settings.call_log_dir), min_age_s=60, days=args.days, force=args.force)
+    print(f"reviewing {len(paths)} call records" + ("" if client else " (checks in code only)"))
+    flagged = 0
+    for p in paths:
+        r = await review_record(p, script, client, settings.review.model, settings.review.effort)
+        if r["needs_review"]:
+            flagged += 1
+            print(f"\n{p.stem}: NEEDS REVIEW")
+            for f in r["findings"]:
+                print(f"  [{f['severity']}] {f['rule']}: {f['explanation']}")
+    print(f"\n{flagged} of {len(paths)} calls need a look; details are on each call's page in the portal.")
+    return 0
 
 
 if __name__ == "__main__":

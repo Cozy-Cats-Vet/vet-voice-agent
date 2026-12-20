@@ -16,6 +16,23 @@
   {% if call.red_flags %}<p class="danger-text">Emergency signs: {{ call.red_flags | join(", ") }}</p>{% endif %}
 </section>
 
+{% if call.review %}
+<section class="card">
+  <h2>After-call review{% if call.review.model %} <span class="sub">(checks in code and {{ call.review.model }})</span>{% else %} <span class="sub">(checks in code)</span>{% endif %}</h2>
+  {% if call.review.findings %}
+  <ul class="review">
+    {% for f in call.review.findings %}
+    <li class="{{ f.severity }}"><strong>{{ f.severity | capitalize }}: {{ f.rule }}</strong>
+      <div>{{ f.explanation }}</div>
+      {% if f.quote %}<div class="sub">&ldquo;{{ f.quote }}&rdquo;</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="sub">No problems found.</p>{% endif %}
+  {% if call.review.error %}<p class="sub">The Claude review didn't complete: {{ call.review.error }}</p>{% endif %}
+</section>
+{% endif %}
+
 {% if items %}
 <section class="card">
   <h2>Messages and requests from this call</h2>
