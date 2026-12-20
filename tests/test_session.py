@@ -196,13 +196,15 @@ async def test_red_flag_after_hours_gives_referral_and_continues(settings, scrip
     await session.start()
     await say(stt, "She's having a seizure")
     await asyncio.sleep(0.05)
-    assert "Maryland Veterinary Emergency Center" in tts.spoken[-1]
+    referral = tts.spoken[-1]
+    assert "emergency animal hospital" in referral and referral.count("cozy cats dot vet slash emergencies") == 2
+    assert not any(ch.isdigit() for ch in referral)  # no hospital name or number is read out
     assert not control.transfers
     await say(stt, "No I've got it, thank you")
     await finished(session)
     # The model saw the emergency exchange in its history.
     msgs = claude.requests[0]["messages"]
-    assert msgs[-3]["content"] == "She's having a seizure" and "Emergency Center" in msgs[-2]["content"]
+    assert msgs[-3]["content"] == "She's having a seizure" and "slash emergencies" in msgs[-2]["content"]
     assert control.hung_up
 
 

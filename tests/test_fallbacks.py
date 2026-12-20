@@ -8,6 +8,8 @@ import anthropic
 import httpx
 import pytest
 
+from vetagent.script import EmergencyHospital
+
 from .conftest import message, text_block, tool_block
 from .test_messages import saved_log
 from .test_session import FakeSink, finished, make_session, say
@@ -67,7 +69,7 @@ async def test_api_down_while_closed_and_caller_says_nothing(settings, quick, pi
     await say(stt, "Hi, I have a question")
     await finished(session)
     spoken = " ".join(tts.spoken)
-    assert "having trouble on my end" in spoken and quick.clinic.emergency_hospital.name in spoken
+    assert "having trouble on my end" in spoken and "cozy cats dot vet slash emergencies" in spoken
     assert tts.spoken[-1] == quick.say(quick.fallbacks.no_message) and control.hung_up
     _, log = saved_log(settings)
     assert log["outcome"] == "no message left (assistant unavailable)"
@@ -103,7 +105,7 @@ async def test_failed_emergency_transfer_gives_the_scripted_referral(settings, s
     assert control.transfers == ["sip:6000@pbx"]
     referral = script.say(script.emergency_response.say_when_transfer_fails)
     assert referral in tts.spoken and "{" not in referral
-    assert script.clinic.emergency_hospital.name in referral
+    assert "emergency animal hospital" in referral and "cozy cats dot vet slash emergencies" in referral
     await say(stt, "okay thank you")
     await finished(session)
     # The model was told what the caller already heard, so it doesn't contradict it.
@@ -166,12 +168,26 @@ async def test_after_hours_context_says_nobody_can_take_a_transfer(settings, scr
 
 def test_sample_values_are_flagged(script):
     script.clinic.name, script.clinic.phone = "Example Animal Hospital", "410-555-0100"
+    script.clinic.emergency_website = ""
     warnings = script.placeholder_warnings()
     assert any("emergency_hospital" in w for w in warnings) and any("clinic name" in w for w in warnings)
     script.clinic.name, script.clinic.phone = "Whiskers Cat Clinic", "410-321-4567"
-    script.clinic.emergency_hospital.name = "Real ER"
+    script.clinic.emergency_hospital = EmergencyHospital(name="Maryland ER", phone="410-555-0911")
+    assert any("sample data" in w for w in script.placeholder_warnings())
     script.clinic.emergency_hospital.phone = "410-321-9999"
     assert script.placeholder_warnings() == []
+    script.clinic.emergency_hospital = None
+    script.clinic.emergency_website = "https://cozycats.vet/emergencies"  # the website alone is enough
+    assert script.placeholder_warnings() == []
+
+
+def test_website_referral_in_the_fallback_lines(script):
+    # The clinic refers to several emergency hospitals listed on its website: no hospital name or number is spoken.
+    assert script.clinic.emergency_hospital is None
+    line = script.say(script.fallbacks.nobody_available)
+    assert "emergency animal hospital" in line and "cozy cats dot vet slash emergencies" in line and "{" not in line
+    assert "cozycats.vet/emergencies" in script.clinic.emergency_referral  # what the model is told
+    assert "Never name a hospital" in script.clinic.emergency_referral
 
 
 async def test_silence_reprompts_once_then_ends(settings, script, pims, fake_claude_factory):

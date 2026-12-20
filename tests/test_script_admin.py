@@ -41,9 +41,15 @@ def test_page_shows_the_live_script(admin):
     c = client_for(settings)
     page = c.get("/admin/script")
     assert page.status_code == 200 and "<textarea" in page.text
-    assert "Ellicott City" in page.text  # the file's text, escaped into the editor
-    assert "Check before go-live" in page.text  # sample values flagged
+    assert "cozycats.vet/emergencies" in page.text  # the file's text, escaped into the editor
+    assert "Check before go-live" not in page.text  # no sample values left in the real script
     assert 'href="/admin/script"' in c.get("/").text  # in the top bar
+
+
+def test_page_flags_sample_values(admin):
+    settings, path, _ = admin
+    path.write_text(path.read_text().replace('phone: "301-587-0052"', 'phone: "410-555-0100"'))
+    assert "Check before go-live" in client_for(settings).get("/admin/script").text
 
 
 def test_check_does_not_save(admin):
