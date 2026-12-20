@@ -28,8 +28,9 @@ clinic:
       name: "Christmas Day"
     - date: "01-01"
       name: "New Year's Day"
-  # Staff don't answer the phone during lunch. Emergencies are still transferred (with the emergency referral as
-  # the fallback if nobody picks up); same-day problems and requests for a person become messages instead.
+  # Staff don't answer the phone during lunch. Emergencies are still transferred; if nobody picks up, the caller
+  # leaves an urgent message (never an emergency-hospital referral at lunch: the clinic's rule). Same-day problems
+  # and requests for a person become messages instead.
   # Only applies on days the clinic is open then (weekends and holidays are closed all day, so they have none).
   lunch_break:
     start: "12:00 PM"
@@ -389,6 +390,9 @@ emergency_response:
   say_when_closed: "That sounds like it could be an emergency, and we're closed right now. Please take your cat to an emergency animal hospital right away. Our website has a list of the ones near us, at {er_website}. Again, that's {er_website}. Would you like me to repeat that?"
   # Nobody picked up an emergency transfer:
   say_when_transfer_fails: "I'm sorry, I couldn't reach our team. Please take your cat to an emergency animal hospital right away. Our website has a list of the ones near us, at {er_website}. Again, that's {er_website}."
+  # Nobody picked up an emergency transfer during the lunch break. The clinic doesn't send callers to an emergency
+  # hospital at lunch, so they leave an urgent message (urgency emergency) instead.
+  say_when_transfer_fails_lunch: "I'm sorry, I couldn't reach our team right now. I'll take an urgent message, and they'll call you back as soon as possible."
   # Emergency lines and number read-backs can't be interrupted by the caller talking or by background noise.
 
 transfer:

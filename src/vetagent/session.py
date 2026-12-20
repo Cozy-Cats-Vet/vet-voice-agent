@@ -702,10 +702,24 @@ class CallSession:
             self.state.transfer = None
             self.state.transfer_failed = True
             fb = self.script.fallbacks
+            lunch = self.script.at_lunch()
             if self._degraded:
                 log.warning("transfer did not go through and the assistant is unavailable; taking a voice message")
-                await self._speak_text(self.script.say(fb.nobody_available), protected=True)
+                line = fb.nobody_available_lunch if lunch else fb.nobody_available
+                await self._speak_text(self.script.say(line), protected=True)
                 await self._start_voice_message()
+                return False
+            if urgency == "emergency" and lunch:
+                # The clinic doesn't send callers to an emergency hospital at lunch: an urgent message instead.
+                log.warning("emergency transfer did not go through at lunch; taking an urgent message")
+                line = self.script.say(self.script.emergency_response.say_when_transfer_fails_lunch)
+                await self._speak_text(line, protected=True)
+                self._pending_note = (f"The emergency transfer did not go through, and the team is on their lunch "
+                                      f"break. The caller has already been told: \"{line}\" Take the urgent message "
+                                      "now with take_message: urgency emergency, mailbox medical, what is happening "
+                                      "in the caller's words, the cat's name and a confirmed callback number. Do "
+                                      "not tell them to go to an emergency hospital or give the emergency website "
+                                      "(the clinic's rule at lunch). Then end the call.")
                 return False
             if urgency == "emergency":
                 # Fixed words, not the model's: where to go and the number, read twice.
@@ -803,7 +817,8 @@ class CallSession:
             status = (f"open, but the team is on their lunch break until "
                       f"{self.script.fill('{lunch_end}')}. Only emergencies are transferred now. For anything "
                       "else (same-day problems, asking for a person), take a message and say the team will call "
-                      f"back \"{self.script.fill(m.callback_at_lunch)}\"")
+                      f"back \"{self.script.fill(m.callback_at_lunch)}\". Never tell the caller to go to an emergency "
+                      "hospital during lunch")
         if not open_now:
             status += ". Nobody is there to take a transfer; offer to take a message instead"
         records = describe_clients(matches) if matches else "No client on file matches this caller ID."

@@ -182,15 +182,42 @@ async def test_red_flag_at_lunch_transfers(settings, clinic_script, pims, fake_c
     assert control.transfers == ["sip:6000@pbx"] and "connecting you" in tts.spoken[-1]
 
 
-async def test_red_flag_at_lunch_nobody_answers_gives_referral(settings, clinic_script, pims, fake_claude_factory):
+async def test_red_flag_at_lunch_nobody_answers_takes_an_urgent_message(settings, clinic_script, pims,
+                                                                         fake_claude_factory):
+    # The clinic's rule: never send a caller to an emergency hospital during lunch. An urgent message instead.
     clinic_script.set_clock(MON_LUNCH)
-    claude = fake_claude_factory([message(text_block("Please head there now."))])
+    claude = fake_claude_factory([message(text_block("What's your cat's name, and what's the best number?"))])
     session, stt, tts, control = make_session(settings, clinic_script, pims, claude, transfer_ok=False)
     await session.start()
     await say(stt, "She's having a seizure")
     await asyncio.sleep(0.1)
-    assert control.transfers and any("couldn't reach our team" in t for t in tts.spoken)
+    assert control.transfers
+    spoken = " ".join(tts.spoken)
+    assert "I'll take an urgent message" in spoken
+    assert "emergency animal hospital" not in spoken and "slash emergencies" not in spoken
+    await say(stt, "Her name is Luna")
+    await asyncio.sleep(0.1)
+    note = " ".join(str(m.get("content")) for m in claude.requests[0]["messages"])
+    assert "take_message" in note and "urgency emergency" in note and "lunch" in note
     await session.caller_hung_up()
+
+
+async def test_lunch_lines_never_refer_to_an_emergency_hospital(clinic_script):
+    clinic_script.set_clock(MON_LUNCH)
+    fb, er = clinic_script.fallbacks, clinic_script.emergency_response
+    for line in (fb.trouble_lunch, fb.cant_help_lunch, fb.nobody_available_lunch, er.say_when_transfer_fails_lunch):
+        said = clinic_script.say(line)
+        assert "hospital" not in said and "slash emergencies" not in said and "{" not in said
+    assert "During the lunch break never tell the caller to go to an emergency hospital" in (
+        clinic_script.render_system_prompt())
+
+
+async def test_lunch_same_day_message_doesnt_send_them_to_a_hospital(clinic_script, pims):
+    ex = executor(clinic_script, pims, MON_LUNCH)
+    text, err = await ex.run("request_appointment", {
+        "patient_name": "Biscuit", "species": "cat", "visit_type": "sick visit", "urgency": "same_day",
+        "preferred_times": "today", "notes": "not eating since yesterday", "new_client": False})
+    assert err and "Don't send them to an emergency hospital" in text and "should go to the emergency" not in text
 
 
 async def test_red_flag_on_holiday_gives_referral(settings, clinic_script, pims, fake_claude_factory):

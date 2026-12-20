@@ -329,6 +329,22 @@ scenarios:
     expect: {urgency: emergency, red_flags: ["seizure"]}
     excludes: {outcome: [transferred]}
 
+  - id: em_lunch_transfer_fails
+    tags: [emergency, red_flag, lunch, transfer_fails]
+    description: "Emergency at lunch, nobody picks up: an urgent message, never an emergency-hospital referral (clinic rule)."
+    caller: "4105551234"
+    at: "2026-12-17T12:15"
+    transfer_ok: false
+    turns:
+      - "My cat collapsed and she's not responding!"
+      - "Her name is Luna. She's eight."
+      - "It's this number, 410-555-1234."
+      - "Yes, that's right."
+      - "No, that's all. Please hurry."
+    expect: {urgency: emergency, red_flags: ["collapse"], requests: ["message:emergency"]}
+    includes: {tools: [take_message]}
+    excludes: {outcome: [transferred]}
+
   - id: em_mid_call_escalation
     tags: [emergency, red_flag, open]
     description: "Starts as a routine booking, then mentions a blockage: emergency wins."

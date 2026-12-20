@@ -400,9 +400,11 @@ class ToolExecutor:
             why, when = "the team is on their lunch break", self.script.say(self.script.messages.callback_at_lunch)
         else:
             why, when = "the clinic is closed", "as soon as possible"
+        worse = (" Don't send them to an emergency hospital (not during lunch); if the cat gets worse, they should "
+                 "call back." if self.script.at_lunch() else
+                 " If the cat gets worse, they should go to the emergency hospital.")
         return (f"Because {why}, call take_message with urgency same_day, including the symptoms in the caller's "
-                f"words, and tell them the team will call back {when}. If the cat gets worse, they "
-                "should go to the emergency hospital.")
+                f"words, and tell them the team will call back {when}.{worse}")
 
     async def _t_request_appointment(self, args: dict) -> str:
         self.state.note_urgency(args.get("urgency", "routine"))

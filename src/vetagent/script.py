@@ -189,6 +189,12 @@ class EmergencyResponse(BaseModel):
         "I'm sorry, I couldn't reach our team. Please take your cat to {er_name} right away. "
         "They're at {er_address}, and their number is {er_phone}. Again, that's {er_phone}."
     )
+    # The same during the lunch break. The clinic doesn't send callers to an emergency hospital at lunch, so the
+    # caller leaves an urgent message instead (urgency emergency, flagged for an immediate callback).
+    say_when_transfer_fails_lunch: str = (
+        "I'm sorry, I couldn't reach our team right now. I'll take an urgent message, and they'll call you back "
+        "as soon as possible."
+    )
 
 
 class Fallbacks(BaseModel):
@@ -211,10 +217,14 @@ class Fallbacks(BaseModel):
         "I'm sorry, no one is available right now. If your cat needs urgent care, please {er_call}. "
         "Otherwise, please leave a message, and our team will call you back as soon as they can."
     )
+    # Lunch lines never send callers to an emergency hospital (the clinic's rule): they leave a message instead.
     trouble_lunch: str = (
-        "I'm sorry, I'm having trouble on my end, and our team is on their lunch break. If your cat needs urgent "
-        "care, please {er_call}. Otherwise, please leave a message, and our team will call you "
-        "back after lunch, once we're back at {lunch_end}."
+        "I'm sorry, I'm having trouble on my end, and our team is on their lunch break. Please leave a message, "
+        "and if it's urgent, say so, and our team will call you back as soon as they can."
+    )
+    nobody_available_lunch: str = (
+        "I'm sorry, no one is available right now. Please leave a message, and if it's urgent, say so, and our "
+        "team will call you back as soon as they can."
     )
     cant_help_lunch: str = (
         "I'm sorry, I'm not able to help with that myself, and our team is on their lunch break. Please leave a "
@@ -666,7 +676,9 @@ class Script(BaseModel):
             "\n<emergencies>\nIf the caller describes anything at the emergency level, stop routine questions. "
             "If the clinic is open (including the lunch break), briefly say you're connecting them and call "
             "transfer_to_staff with urgency \"emergency\". If the clinic is closed, give the after-hours emergency referral clearly, offer to "
-            "repeat it, and do not keep them on the line longer than needed.\n</emergencies>"
+            "repeat it, and do not keep them on the line longer than needed. During the lunch break never tell the "
+            "caller to go to an emergency hospital or give the emergency referral: if the emergency transfer doesn't "
+            "go through, take an urgent message with take_message (urgency emergency).\n</emergencies>"
         )
 
         out.append(

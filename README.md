@@ -466,8 +466,8 @@ goes to `logs/consistency/`. The command exits non-zero if any scenario varied o
 default), or only when one missed a check (`--fail-on expected`, for automated runs where harmless differences such as
 the number of tool calls shouldn't fail the build).
 
-`config/scenarios.yaml` holds 60 scenarios, tagged so a group can be run alone (`--tag`): emergencies the phrase list
-catches (open, closed, lunch, Christmas, a failed transfer, a caller asking which hospital, a routine call that turns into one), emergencies only
+`config/scenarios.yaml` holds 61 scenarios, tagged so a group can be run alone (`--tag`): emergencies the phrase list
+catches (open, closed, lunch, Christmas, a failed transfer, a failed transfer at lunch, a caller asking which hospital, a routine call that turns into one), emergencies only
 Claude or Clef can catch (`model_only`), calm answers that must not become emergencies ("no blood", past history,
 good news), same-day problems in every clinic state (open, lunch, Saturday, just after closing, Christmas, a transfer
 nobody answers), routine problems, booking and appointment requests (surgery, a new client, a cancellation), messages
@@ -557,9 +557,12 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
   repeats every year; `"2026-11-26"` is that day only. Today the list is Christmas Day and New Year's Day. The agent
   tells callers it's closed for the holiday, and "when we next open" skips holidays.
 - **Lunch break.** `clinic.lunch_break` (12:00 to 1:00 PM) is time staff don't answer the phone. Emergencies are still
-  transferred, with the emergency referral as the fallback. Same-day problems and requests for a person become
+  transferred. If nobody picks up, the caller hears `emergency_response.say_when_transfer_fails_lunch` and the model
+  takes an urgent message (urgency emergency, medical mailbox): the clinic's rule is that nobody is sent to an
+  emergency hospital during lunch, so no lunch line, prompt or tool instruction mentions one. Same-day problems and requests for a person become
   messages, and callers are told the team will call back after lunch (`messages.callback_at_lunch`, "after 1 PM").
-  If Claude fails during lunch, the fixed lines `fallbacks.trouble_lunch` and `cant_help_lunch` are used. A day whose
+  If Claude fails during lunch, the fixed lines `fallbacks.trouble_lunch`, `cant_help_lunch` and
+  `nobody_available_lunch` are used, again without an emergency referral. A day whose
   hours end before lunch starts (such as a Saturday closing at noon) has no lunch break; only the part inside opening
   hours counts.
 
@@ -714,7 +717,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 479 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 481 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
@@ -746,8 +749,9 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
     consistency runner (scoring, pinned clock, includes/excludes rules, tags, a scripted line ending a voice message, the scenario bank's size and its red
     flags matching the phrase list).
-  - **Holidays and lunch:** closed all day on a holiday, next opening skips holidays, emergencies only at lunch, the
-    lunch callback wording, and invalid dates or times refused (also on the Script page).
+  - **Holidays and lunch:** closed all day on a holiday, next opening skips holidays, emergencies only at lunch, an
+    unanswered emergency transfer at lunch taking an urgent message, no lunch line or instruction naming an emergency
+    hospital, the lunch callback wording, and invalid dates or times refused (also on the Script page).
   - **After-call review:** each check in code, the grading prompt and schema, saving findings (most severe first),
     a failed grade, records skipped while fresh or reviewed, the background worker, and the portal's chip, filter and
     card.
