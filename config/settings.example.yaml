@@ -31,6 +31,7 @@ clef:
   # the red-flag phrases while Claude prepares its reply. Either one firing starts the emergency response.
   # The caller's last few lines go to Cloudflare (zero data retention). Costs well under a cent per call.
   # Test it first from the clinic: bench/clef/README.md ("viability-cloud").
+  # The two keys below go in .env (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN); they're only needed when enabled.
   enabled: false
   account_id: "${CLOUDFLARE_ACCOUNT_ID}"   # 32-character Account ID (Workers AI > Use REST API)
   api_token: "${CLOUDFLARE_API_TOKEN}"     # Account > Workers AI > Read + Edit
@@ -66,6 +67,12 @@ pims:
     employee_id: ""                        # NectarVet user id the AI's call notes are filed under
     communication_type: "PHONE"            # note type key; list them with: python -m vetagent nectarvet-note-types
     location: ""                           # metaLocation, only for multi-location practices
+    read_only: false                       # true = trial run against real records: client, pet and open-slot
+                                           # lookups still use the API, but call notes (addCommunication) and
+                                           # appointment requests (addOnlineAppointment) are NOT sent. Each is
+                                           # logged at WARNING with the full payload, and gets a fake
+                                           # "readonly-..." id. The log then holds transcripts: treat it like
+                                           # the call records.
 
 script: "config/script.yaml"
 call_log_dir: "logs/calls"         # JSON transcript + summary per call
