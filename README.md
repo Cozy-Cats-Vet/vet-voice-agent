@@ -49,6 +49,7 @@ there is no seed. The API stops accepting them on every model from version 2026-
 config/script.yaml          what the agent says and asks: flows, questions, guidance, triage, red flags
 config/settings.example.yaml SIP, model, speech, NectarVet settings (copy to settings.yaml)
 config/mock_pims.yaml       fake clients/pets for testing without NectarVet
+config/scenarios.yaml       scripted calls for the consistency check (python -m vetagent consistency)
 src/vetagent/sip/agent.py   pjsua2 SIP user agent: registration, answer, audio bridge, blind transfer
 src/vetagent/sip/echo.py    no-cloud SIP smoke test (beep, echo, transfer)
 src/vetagent/callerid.py    caller ID from P-Asserted-Identity / Remote-Party-ID / From
@@ -65,6 +66,8 @@ src/vetagent/simulate.py    type-as-the-caller simulator
 src/vetagent/web/           staff portal: calls, messages, script editor, call pop and staff-call pages
 src/vetagent/callpop/       call pop: AMI watcher and caller lookup for the portal's /callpop page
 src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -> Claude summary (docs/calllog.md)
+src/vetagent/consistency.py replays config/scenarios.yaml through Claude and scores the decisions
+.github/workflows/tests.yml pytest on every PR; the scenario check on decision changes and weekly
 ```
 
 ## Setup
@@ -627,6 +630,22 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 - whether `getAvailableAppointmentSlots` returns individual slots or wider availability windows (both are handled)
 - whether NectarVet notifies the client when staff approve, or whether staff need to follow up
 - the appointment permissions the key needs
+
+## Automated checks
+
+`.github/workflows/tests.yml` runs on GitHub:
+- **`pytest`** on every pull request and every push to `main` and `development`. Free; no keys needed.
+- **The scenario check** (`consistency --runs 3 --fail-on expected`, real Claude, mock PIMS, Clef off) when a pull
+  request changes `config/script.yaml`, `config/scenarios.yaml` or the agent code that makes decisions (`tools.py`,
+  `llm.py`, `session.py`, `safety.py`, `clef.py`, `script.py`, `consistency.py`), every Monday at 6 AM Eastern to
+  catch model drift, and by hand (Actions > tests > Run workflow, with the runs per scenario and an optional tag).
+  It needs the `ANTHROPIC_API_KEY` repository secret (Settings > Secrets and variables > Actions); without it the job
+  notes that it was skipped and passes. The text report and the JSON with every transcript are kept as the
+  `scenario-report` artifact for 30 days; they hold only scripted calls, never real callers. A full run costs about
+  $5–6 on Sonnet 5.5.
+
+Script edits made on the portal's Script page don't go through GitHub, so they aren't checked automatically: run
+`python -m vetagent consistency --runs 3` (or `--tag` for the part you changed) after a significant edit.
 
 ## What has been tested
 

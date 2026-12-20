@@ -1,0 +1,94 @@
+# Tests on every pull request and push, and the live scenario check (real Claude) when the call script, the
+# scenarios or the agent code change, plus once a week to catch model drift. See README "Automated checks".
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main, development]
+  schedule:
+    - cron: "0 11 * * 1"   # Mondays 6 AM Eastern
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Runs per scenario"
+        default: "3"
+      tag:
+        description: "Only scenarios with this tag (empty: all)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e ".[dev,web]"
+      - run: pytest -q
+
+  scenarios:
+    # Costs real Claude usage (about $5-6 for the full bank x 3 on Sonnet 5.5), so it runs only when something that
+    # changes the agent's decisions changed, weekly, or by hand. Needs the ANTHROPIC_API_KEY repository secret;
+    # without it the job says so and passes. Always the mock PIMS; Clef stays off (settings.example.yaml).
+    needs: pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide whether to run
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          run=false
+          if [ "$EVENT" = "schedule" ] || [ "$EVENT" = "workflow_dispatch" ]; then
+            run=true
+          elif [ "$EVENT" = "pull_request" ]; then
+            if git diff --name-only "$BASE" "$HEAD" | grep -qE '^(config/script\.yaml|config/scenarios\.yaml|src/vetagent/(tools|llm|session|safety|clef|script|consistency)\.py)$'; then
+              run=true
+            fi
+          fi
+          if [ "$run" = "true" ] && [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::Scenario check skipped: add the ANTHROPIC_API_KEY repository secret to run it."
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: "3.13"
+          cache: pip
+      - if: steps.gate.outputs.run == 'true'
+        run: pip install -e ".[dev,web]"
+      - name: Replay the scenarios through Claude
+        if: steps.gate.outputs.run == 'true'
+        shell: bash   # -o pipefail, so a failing check isn't hidden by tee
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          RUNS: ${{ github.event.inputs.runs || '3' }}
+          TAG: ${{ github.event.inputs.tag || '' }}
+        run: |
+          cp config/settings.example.yaml config/settings.yaml
+          args="--runs $RUNS --fail-on expected"
+          if [ -n "$TAG" ]; then args="$args --tag $TAG"; fi
+          python -m vetagent consistency $args | tee scenario-report.txt
+      - name: Keep the report (transcripts of scripted calls only, no real callers)
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: scenario-report
+          path: |
+            scenario-report.txt
+            logs/consistency/
+          retention-days: 30
