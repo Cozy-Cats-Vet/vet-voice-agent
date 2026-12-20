@@ -136,7 +136,19 @@ class CallRecord:
             out.append(("Transfer failed", "warn"))
         if self.outcome_kind == "hung up":
             out.append(("Hung up", "muted"))
+        if self.needs_review:
+            out.append(("Needs review", "warn"))
         return out
+
+    @property
+    def review(self) -> dict | None:
+        """The after-call review (review.py), if the call has been reviewed."""
+        r = self.data.get("review")
+        return r if isinstance(r, dict) else None
+
+    @property
+    def needs_review(self) -> bool:
+        return bool(self.review and self.review.get("needs_review"))
 
     # ---- detail page ----------------------------------------------------------------
 
@@ -331,8 +343,13 @@ def describe_actions(data: dict) -> list[Action]:
             out.append(Action(at, "Emergency check (Clef) flagged the caller's words",
                               [f"Probability of emergency {a.get('p_emergency')}, urgency {a.get('urgency') or 'n/a'}",
                                f"{when}, in {a.get('ms')} ms"], "danger"))
-        elif kind == "clef_check":
+        elif kind == "clef_check" and "error" in a:
             out.append(Action(at, "Emergency check (Clef) unavailable", [str(a.get("error", ""))], "warn"))
+        elif kind == "clef_check":
+            if not a.get("flagged"):  # a flag shows as its own red_flag step
+                out.append(Action(at, "Emergency check (Clef): not an emergency",
+                                  [f"Probability of emergency {a.get('p_emergency')}, urgency "
+                                   f"{a.get('urgency') or 'n/a'}, {a.get('ms')} ms"], "muted"))
         elif kind == "red_flag":
             out.append(Action(at, f"Emergency phrase detected: {a.get('flag', '')}",
                               [f"Caller said: \u201c{a.get('matched', '')}\u201d"], "danger"))
@@ -481,7 +498,10 @@ class CallStore:
                 continue
             if urgency and r.urgency != urgency:
                 continue
-            if outcome and r.outcome_kind != outcome:
+            if outcome == "review":
+                if not r.needs_review:
+                    continue
+            elif outcome and r.outcome_kind != outcome:
                 continue
             if r.matches(q):
                 out.append(r)

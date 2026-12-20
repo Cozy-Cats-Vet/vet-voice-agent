@@ -2,7 +2,7 @@
 
 *For the veterinarian and practice manager. Everything below comes from the receptionist's current call script and settings. Where something is a placeholder, still undecided, or depends on how the phone system is set up, it says so.*
 
-> **Placeholders to replace before go-live.** The clinic name ("Example Animal Hospital"), phone number (410-555-0100), address (123 Main Street, Columbia, Maryland), the emergency hospital ("Maryland Veterinary Emergency Center", 456 Route 40, Ellicott City, 410-555-0911) and the front-desk extension calls are handed to are all **sample values**. The receptionist is called **"Ava"**. It is currently connected to test records, not the live NectarVet records.
+> **Placeholders to replace before go-live.** The clinic's name (Cozy Cats Vet), phone (301-587-0052), address (10 Post Office Road, Suite 223, Silver Spring, MD 20910) and weekday hours are now the real ones. Still sample values: the emergency hospital ("Maryland Veterinary Emergency Center", 456 Route 40, Ellicott City, 410-555-0911) and the front-desk extension calls are handed to are all **sample values**. The receptionist is called **"Ava"**. It is currently connected to test records, not the live NectarVet records.
 
 ## 1. Summary
 
@@ -12,8 +12,8 @@ Ava answers calls that the front desk passes to it. It greets the caller, works 
 
 Ava speaks as soon as the call connects. The wording depends on whether caller ID matches one client on file:
 
-- **Caller recognised:** "Thanks for calling Example Animal Hospital, this is Ava, the clinic's automated assistant. Am I speaking with [client's first name]?"
-- **Caller not recognised:** "Thanks for calling Example Animal Hospital, this is Ava, the clinic's automated assistant. How can I help you and your cat today?"
+- **Caller recognised:** "Thanks for calling Cozy Cats Vet, this is Ava, the clinic's automated assistant. Am I speaking with [client's first name]?"
+- **Caller not recognised:** "Thanks for calling Cozy Cats Vet, this is Ava, the clinic's automated assistant. How can I help you and your cat today?"
 
 The greeting says Ava is automated. It does **not** say that the call is transcribed or that messages are recorded.
 
@@ -25,7 +25,7 @@ The greeting says Ava is automated. It does **not** say that the call is transcr
 
 **Which cat, and why they're calling.** Each call type has its own questions (section 4). Ava asks one question at a time, in order, and skips anything already answered.
 
-**Callback number.** For callers not on file, Ava reads the callback number back and won't record the message or request until the caller says it's right. For clients on file, staff use the number in the record.
+**Callback number.** For callers not on file, Ava reads the callback number back and won't record the message or request until the caller says it's right. The number is read back once: if Ava already read it back in its own words, it isn't asked again. For clients on file, staff use the number in the record.
 
 ## 4. How Ava sorts calls
 
@@ -67,7 +67,7 @@ If something falls between two levels, Ava must choose the more urgent one, and 
 **Asks:** which cat, what kind of visit, "Have you been to our clinic before?" (skipped if on file), and what days and times work.
 **Outcome:** a request staff confirm by phone or text. Ava says *"I've passed that request to our team, and they'll call or text you to confirm a time."*
 
-**Booking (requesting a specific time).** For clients on file and their own cats only, Ava can offer up to 3 open times (at least 2 hours away, within the next 10 days) for four visit types: wellness exam and vaccines, recheck, a sick visit for a mild stable problem, and a dental consultation. The chosen time is sent as a request that staff must approve; Ava always says it is requested, not confirmed. One request per cat per call. Ava never offers times for surgery, euthanasia, new client visits, boarding or grooming. *Note: the visit types aren't linked to NectarVet yet, so with live records this would currently fall back to a message.*
+**Booking (requesting a specific time).** For clients on file and their own cats only, Ava can offer up to 3 open times (at least 2 hours away, within the next 10 days) for four visit types: wellness exam and vaccines, recheck, a sick visit for a mild stable problem, and a dental consultation. If nothing is open on the days or times the caller asked for, Ava says so and offers the nearest open times instead. The chosen time is sent as a request that staff must approve; Ava always says it is requested, not confirmed. One request per cat per call. Ava never offers times for surgery, euthanasia, new client visits, boarding or grooming. *Note: the visit types aren't linked to NectarVet yet, so with live records this would currently fall back to a message.*
 
 **New clients** are told someone will call to register them and confirm the appointment, that there is a one-time registration fee and the appointment is prepaid, and that the appointment charge is refunded only if they cancel more than 48 hours ahead (the registration fee isn't refundable). No amounts are quoted (none are filled in) and Ava never takes card details.
 
@@ -88,7 +88,7 @@ Ava hands the call to the front desk (one phone extension or ring group, set in 
 - **the caller asks for a person** while open (not at lunch);
 - **Ava can't help** or has a technical problem while open (not at lunch).
 
-**Lunch break (12:00 to 1:00 PM on days the clinic is open then).** Staff don't answer the phone at lunch, so only emergencies are transferred. Saturday closes at noon, so it has no lunch break. At lunch:
+**Lunch break (12:00 to 1:00 PM on days the clinic is open then).** Staff don't answer the phone at lunch, so only emergencies are transferred. Weekends and holidays are closed all day, so they have no lunch break. At lunch:
 - A caller who asks for a person hears: *"Our team is on their lunch break right now, but I can take a message, and they'll call you back after lunch, once we're back at 1 PM."*
 - A same-day problem becomes an urgent message with the same "after lunch" callback.
 - If Ava itself has a technical problem, it apologises, says the team is at lunch, gives the emergency hospital's number for urgent care, and takes a voicemail-style message.
@@ -126,24 +126,26 @@ Rules the script gives Ava as non-negotiable (quoted):
 
 So Ava **won't** quote prices (none are in its information), discuss test results, change or advise on medication, or tell callers when an appointment is. Callers with language difficulties get short, simple sentences, then a transfer (open) or a message.
 
-**Built-in safety net:** besides Ava's own judgement, a fixed list of emergency phrases (for example "can't breathe", "collapsed", "seizure", "hit by a car", "not peeing", "threw up blood", "ate … lily", "dog flea", "swallowed string") is checked on every sentence the caller says, including during voicemail-style messages. A match triggers the emergency response immediately, in fixed words. Mentions of the past in the same part of a sentence ("he had a seizure two years ago") don't count. **The script marks this phrase list "VET SIGN-OFF NEEDED".**
+**Built-in safety net:** besides Ava's own judgement, a fixed list of emergency phrases (for example "can't breathe", "collapsed", "seizure", "hit by a car", "not peeing", "threw up blood", "ate … lily", "dog flea", "gave her a Tylenol", "swallowed string") is checked on every sentence the caller says, including during voicemail-style messages. A match triggers the emergency response immediately, in fixed words. Mentions of the past in the same part of a sentence ("he had a seizure two years ago") don't count, and neither does a "no" in front of the key word: "he's thrown up three times, no blood" is not treated as bloody vomiting (it was, until December 2026; Ava's own question asks about blood, so this answer is common). **The script marks this phrase list "VET SIGN-OFF NEEDED".**
 
-**Optional second check (if the clinic turns it on):** every sentence the caller says can also be scored by a separate decision model (Cloudflare's Clef) against the emergency list in section 4. It answers in about a fifth of a second, usually before Ava starts replying. If it judges the call an emergency, Ava's reply is replaced by the same emergency response. In a 58-sentence test it caught 23 of 25 emergencies with no false alarms. Anything neither check catches depends on Ava's judgement using the triage lists.
+**Review after each call (if the clinic turns it on):** about a minute after a call ends, it is checked for mistakes, partly by fixed rules (for example, Ava said a message was passed on but none was recorded, or a same-day problem was left with nothing done) and partly by a second AI reading the transcript against the rules and triage lists in this guide. Calls with a problem are marked "Needs review" in the staff portal, with the reason. Staff can also mark any call as handled wrong on its page (with the urgency it should have had); marked calls are turned into new test calls, with personal details removed and checked by a person.
+
+**Optional second check (if the clinic turns it on):** every sentence the caller says can also be scored by a separate decision model (Cloudflare's Clef) against the emergency list in section 4. It answers in about a fifth of a second, usually before Ava starts replying. If it judges the call an emergency, Ava's reply is replaced by the same emergency response. When its own urgency answer says "same day" or "routine", it has to be very sure (95%) before it can trigger the emergency response: in a test call, "he's been throwing up since this morning" was sent to the emergency line before this rule. In a 58-sentence test it caught 23 of 25 emergencies with no false alarms. Anything neither check catches depends on Ava's judgement using the triage lists.
 
 If Ava's service fails or declines a request, fixed lines take over: transfer while open; at lunch or while closed, the emergency hospital number plus a voicemail-style message.
 
 ## 8. After hours, holidays and lunch
 
-Open or closed is decided from the weekly hours (Eastern time): **Monday to Wednesday and Friday 8 AM to 6 PM, Thursday 8 AM to 8 PM, Saturday 8 AM to 12 noon, Sunday closed**, plus the holiday list and the lunch break.
+Open or closed is decided from the weekly hours (Eastern time): **Monday to Friday 8 AM to 5:30 PM, Saturday and Sunday closed**, plus the holiday list and the lunch break.
 
-**Holidays (added).** The clinic is treated as closed all day on **Christmas Day (December 25)** and **New Year's Day (January 1)**, every year. A holiday is handled exactly like after hours. The list is in the call script: a date like "12-25" repeats every year, and a full date like "2026-11-26" (e.g. Thanksgiving) applies to that year only. When Ava tells callers when the clinic next opens, it skips holidays. For example, on the evening of Thursday 24 December 2026 it says "after we open on Saturday at 8 AM", because Friday the 25th is a holiday.
+**Holidays (added).** The clinic is treated as closed all day on **Christmas Day (December 25)** and **New Year's Day (January 1)**, every year. A holiday is handled exactly like after hours. The list is in the call script: a date like "12-25" repeats every year, and a full date like "2026-11-26" (e.g. Thanksgiving) applies to that year only. When Ava tells callers when the clinic next opens, it skips holidays. For example, on the evening of Thursday 24 December 2026 it says "after we open on Monday at 8 AM", because Friday the 25th is a holiday and the weekend is closed.
 
 When closed (after hours or on a holiday):
 - **Emergency:** Ava says *"That sounds like it could be an emergency, and we're closed right now. Please take your cat to [Maryland Veterinary Emergency Center] right away. They're [open 24 hours], at [456 Route 40, Ellicott City]. Their number is [410-555-0911]. Again, that's [410-555-0911]. Would you like me to repeat the address?"* (sample hospital). It stays on the line for anything else.
 - **Same-day:** an urgent message; callback after the clinic next opens.
 - **Everything else:** messages and appointment requests as normal; no transfers.
 
-**Lunch break (added): 12:00 to 1:00 PM**, on days the clinic is open across that time (not Saturday, not holidays). The clinic counts as open for emergencies, which are transferred as usual (with the emergency hospital as the fallback if nobody answers). Everything else becomes a message with a callback "after lunch, once we're back at 1 PM" (see section 5). The times and wording are editable in the call script.
+**Lunch break (added): 12:00 to 1:00 PM**, on days the clinic is open (Monday to Friday, not holidays). The clinic counts as open for emergencies, which are transferred as usual (with the emergency hospital as the fallback if nobody answers). Everything else becomes a message with a callback "after lunch, once we're back at 1 PM" (see section 5). The times and wording are editable in the call script.
 
 **How calls reach Ava** is set in the phone system, not in Ava: it is designed to take calls the front desk passes to it. Who routes calls to it after hours and at lunch needs to be decided and tested.
 
@@ -196,7 +198,7 @@ flowchart TD
 4. **Toxin and string wording** in the toxin question, and the advice "don't pull on anything hanging from the mouth or rear".
 5. **The emergency hospital:** which one, its real address, hours and number, and the exact wording read to callers.
 6. **Emergency when nobody answers during open hours or lunch:** is sending the caller to the emergency hospital right, or should it try another extension or phone first?
-7. **Same-day after hours:** is a callback after opening acceptable (from Saturday noon this can mean Monday 8 AM), or should these callers be referred to the emergency hospital or an on-call person?
+7. **Same-day after hours:** is a callback after opening acceptable (from Friday 5:30 PM this means Monday 8 AM), or should these callers be referred to the emergency hospital or an on-call person?
 8. **Which extension or ring group transfers go to**, and whether someone reliably answers within about 15 seconds, including emergency transfers during lunch.
 9. **Holidays (added):** Christmas Day (December 25) and New Year's Day (January 1) are now closed all day, every year, handled like after hours. Please confirm these and add any others (e.g. Thanksgiving, July 4th, Memorial Day, Labor Day, or days the clinic closes early).
 10. **Lunch break (added):** 12:00 to 1:00 PM on weekdays. Emergencies still transfer; same-day problems and requests for a person become messages with a callback "after lunch, once we're back at 1 PM". Please confirm the times, that emergencies should ring through at lunch (and that someone will answer), the wording, and whether same-day callers should be transferred at lunch rather than wait.
@@ -212,7 +214,8 @@ flowchart TD
 20. **How long call records and recordings are kept** (currently forever).
 21. **End-of-life wording**, what to offer (cremation, ashes, stopping reminders), and the sympathy line.
 22. **Cats-only handling:** wording for other animals, and that emergencies for other animals get the emergency referral.
-23. **Clinic details:** name, phone, address, hours and services (currently sample values).
+23. **Clinic details:** name, phone, address and hours are the real ones (Monday to Friday 8 to 5:30, lunch 12 to 1, weekends closed). Services and the emergency hospital are still sample values: the clinic refers to several emergency hospitals and lists them at cozycats.vet/emergencies, and the after-hours wording is waiting on the clinic's current voicemail.
+24. **Test calls:** 59 scripted calls (emergencies, calm answers, same-day problems at every time of day, routine visits, messages, end of life, cats only) are replayed through Ava after every change, each with the outcome we think is right (for example: "vomiting twice, no blood, still playing" must never be treated as an emergency; a same-day problem at lunch becomes a message, not a transfer). Please read the list in the call script's test file (`config/scenarios.yaml`) and say where the expected outcome is wrong.
 
 ### Items that look clinically risky
 

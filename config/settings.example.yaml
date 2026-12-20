@@ -38,6 +38,8 @@ clef:
   model: "clef-flash"              # "clef" is larger and slower (~210 ms vs ~40 ms on Cloudflare's side)
   threshold: 0.7                   # p(emergency) that counts; 0.7 had no false alarms in the 58-case test
   use_urgency_choice: true         # also count Clef choosing "emergency" as the urgency
+  threshold_when_urgency_disagrees: 0.95  # when Clef's own urgency choice is same_day or routine, p must reach this
+                                   # (a live run scored "throwing up since this morning" 0.85 but same_day); null: off
   hold_reply_ms: 600               # hold the reply's first sentence this long for the check
   timeout_s: 3                     # after this the check is dropped; phrases and Claude still apply
   context_lines: 6                 # transcript lines sent with each check
@@ -114,6 +116,20 @@ callpop:
   test_button: false                 # a "Test pop" button that fakes a call
   # lookup_timeout_s: 5              # give up on a PIMS lookup after this long (the pop itself never waits)
   # keep_recent: 10                  # calls kept in memory for a page opened later (a restart clears them)
+
+review:
+  # After-call review of the agent's own calls (src/vetagent/review.py), run by `python -m vetagent web`. Free checks
+  # in code (an emergency not transferred while open, a same-day problem left with nothing done, a message the agent
+  # said it passed on but never recorded, the same refused tool call over and over, a call that ended early), then a
+  # grade by Claude against the script's rules, decision rules and triage lists. Findings go into the call record
+  # under "review"; the portal marks the call "Needs review" and has a filter for them. The transcript and the
+  # agent's actions go to Claude (ANTHROPIC_API_KEY); about a cent a call on Sonnet 5.5.
+  # Past calls: python -m vetagent review --days 7   (--no-claude for the free checks only)
+  enabled: false
+  use_claude: true                 # false: only the free checks in code, nothing sent anywhere
+  model: "claude-sonnet-5-5"
+  effort: "low"
+  interval_s: 60                   # how often new records are looked for; each must be at least a minute old
 
 calllog:
   # Staff calls (the old call-log project): every recording the UCM writes to the NAS is transcribed by

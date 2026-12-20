@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -17,6 +18,25 @@ log = logging.getLogger(__name__)
 URGENCY = ["emergency", "same_day", "routine"]
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 PARTS_OF_DAY = {"any": (0, 24), "morning": (0, 12), "afternoon": (12, 17), "evening": (17, 24)}
+
+
+_SPOKEN_DIGIT = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine".split())}
+_SPOKEN_DIGIT["oh"] = "0"
+_DIGIT_RUN = re.compile(
+    r"\b(?:\d|zero|oh|one|two|three|four|five|six|seven|eight|nine)\b(?:[\s,.()-]+\b(?:\d|zero|oh|one|two|three"
+    r"|four|five|six|seven|eight|nine)\b)*|\d[\d\s().-]{8,}\d",
+    re.I,
+)
+
+
+def spoken_numbers(text: str) -> set[str]:
+    """Phone numbers (last 10 digits) spoken in a line: "four one zero, five five five, ..." or "410-555-0142"."""
+    out = set()
+    for m in _DIGIT_RUN.finditer(text):
+        digits = "".join(_SPOKEN_DIGIT.get(t.lower(), t) for t in re.findall(r"\d|[a-z]+", m.group(0), re.I))
+        if len(digits) >= 10:
+            out.add(digits[-10:])
+    return out
 
 
 @dataclass
@@ -52,6 +72,10 @@ class CallState:
     def add_line(self, who: str, text: str) -> None:
         self.transcript.append((who, text))
         self.transcript_at.append(self.elapsed())
+        if who == "agent" and not text.endswith("[interrupted]"):
+            # A number the agent read back in its own words counts as read back, so the caller isn't asked twice
+            # when the tool then checks for a read-back (Sonnet vs Haiku benchmark, Dec 2026).
+            self.read_back.update(spoken_numbers(text))
 
     def add_action(self, kind: str, **detail) -> None:
         self.actions.append({"at_s": self.elapsed(), "kind": kind, **detail})
@@ -113,14 +137,19 @@ def tool_definitions(script: Script) -> list[dict]:
                     "new_client": {"type": "boolean", "description": "The caller says they've never been to the clinic."},
                     "callback_number": {
                         "type": "string",
-                        "description": "Needed only when the caller isn't on file. Leave empty to use the caller ID.",
+                        "description": "Needed only when the caller isn't on file. Empty string to use the caller ID.",
                     },
                     "callback_confirmed": {
                         "type": "boolean",
-                        "description": "True only after the number was read back and the caller said it's right.",
+                        "description": (
+                            "True only after you said the tool's read-back sentence and the caller said it's right. "
+                            "Don't read the number back or ask about it yourself first: call with false and the "
+                            "tool gives you the exact sentence to say."
+                        ),
                     },
                 },
-                "required": ["patient_name", "species", "visit_type", "urgency", "preferred_times", "notes", "new_client"],
+                "required": ["patient_name", "species", "visit_type", "urgency", "preferred_times", "notes", "new_client",
+                             "callback_number", "callback_confirmed"],
                 "additionalProperties": False,
             },
         },
@@ -139,15 +168,19 @@ def tool_definitions(script: Script) -> list[dict]:
                     "message": {"type": "string", "description": "One or two sentences in the caller's words."},
                     "callback_number": {
                         "type": "string",
-                        "description": "Number to call back. Leave empty to use the caller ID.",
+                        "description": "Number to call back. Empty string to use the caller ID.",
                     },
                     "callback_confirmed": {
                         "type": "boolean",
-                        "description": "True only after the number was read back and the caller said it's right.",
+                        "description": (
+                            "True only after you said the tool's read-back sentence and the caller said it's right. "
+                            "Don't read the number back or ask about it yourself first: call with false and the "
+                            "tool gives you the exact sentence to say."
+                        ),
                     },
                     "urgency": urgency,
                 },
-                "required": ["topic", "mailbox", "message", "urgency"],
+                "required": ["topic", "mailbox", "message", "callback_number", "callback_confirmed", "urgency"],
                 "additionalProperties": False,
             },
         },
@@ -242,11 +275,14 @@ def booking_tool_definitions(script: Script) -> list[dict]:
                     "days": {
                         "type": "array",
                         "items": {"type": "string", "enum": WEEKDAYS},
-                        "description": "Weekdays the caller prefers, if any.",
+                        "description": ("Weekdays the caller asked for, e.g. \"Tuesday or Wednesday\" -> "
+                                        "[\"tuesday\", \"wednesday\"]. Only those days are searched. Empty list "
+                                        "if they have no preference."),
                     },
                     "part_of_day": {"type": "string", "enum": list(PARTS_OF_DAY)},
                 },
-                "required": ["visit_type", "patient_id", "urgency", "part_of_day"],
+                # days is required: optional, it was left out and the same search was repeated 8-11 times a call.
+                "required": ["visit_type", "patient_id", "urgency", "days", "part_of_day"],
                 "additionalProperties": False,
             },
         },
@@ -290,6 +326,8 @@ class ToolExecutor:
         self.pims = pims
         self.state = state
         self.script = script
+        self._refusals: dict[tuple[str, str], int] = {}
+        self._last_search = ""
 
     async def run(self, name: str, args: dict[str, Any]) -> tuple[str, bool]:
         """Run a tool. Returns (result text, is_error)."""
@@ -305,6 +343,14 @@ class ToolExecutor:
             log.exception("tool %s failed", name)
             # The details stay in our log; the model only needs to know it didn't work.
             result, refused = "That didn't work because of a system problem. Apologize briefly and offer to take a message instead.", True
+        if refused:
+            # The same call refused again: say so plainly, so the model changes what the refusal asked for
+            # instead of resending it until the tool rounds run out (Sonnet vs Haiku benchmark, Dec 2026).
+            key = (name.lower(), json.dumps(args, sort_keys=True, default=str))
+            self._refusals[key] = self._refusals.get(key, 0) + 1
+            if self._refusals[key] > 1:
+                result = ("You already made exactly this call and it was refused. Don't repeat it unchanged: do what "
+                          "the refusal says. " + result)
         self.state.add_action("tool", tool=name.lower(), args=args, result=result, refused=refused)
         return result, refused
 
@@ -517,6 +563,13 @@ class ToolExecutor:
 
     async def _t_find_slots(self, args: dict) -> str:
         btype, patient = self._guard(args["visit_type"], args["patient_id"], args.get("urgency", "routine"))
+        key = json.dumps(args, sort_keys=True, default=str)
+        if key == self._last_search and self.state.offered_slots:
+            times = "; ".join(f"{sid}: {spoken_time(o['slot'].start.astimezone(self.script.now().tzinfo))}"
+                              for sid, o in self.state.offered_slots.items())
+            return (f"Same search as before, same answer: {times}. Offer these to the caller now. Search again only "
+                    "with different days, part of day or dates that the caller asked for.")
+        self._last_search = key
         b = self.script.booking
         now = self.script.now()
         start = now + timedelta(minutes=b.min_lead_minutes)
@@ -542,9 +595,17 @@ class ToolExecutor:
             and lo <= s.start.astimezone(tz).hour < hi
         ]
         picked = _spread(matching, b.max_slots_offered, tz)
+        intro = f"Open times for {patient.name}'s {btype.name.lower()}:"
+        if not picked and slots:
+            # Offer the nearest times instead of an empty answer: an empty answer made the model search again and
+            # again with other filters, silently, until it ran out of tool rounds (Sonnet vs Haiku benchmark).
+            picked = _spread(slots, b.max_slots_offered, tz)
+            intro = (f"Nothing open matches the days or times asked for. The nearest open times for {patient.name}'s "
+                     f"{btype.name.lower()} are below. Say that the times asked for are taken and offer these; don't "
+                     "search again unless the caller names other days or times.")
         if not picked:
-            return ("No open times match. Ask whether other days or times would work, or use request_appointment "
-                    "so staff call back with options.")
+            return ("No open times in the booking window. Don't search again: use request_appointment so staff call "
+                    "back with options.")
         self.state.offered_slots = {}
         lines = []
         for i, slot in enumerate(picked, 1):
@@ -552,7 +613,7 @@ class ToolExecutor:
             self.state.offered_slots[sid] = {"slot": slot, "type_key": btype.key, "patient_id": patient.id}
             who = f" with {slot.provider_name}" if slot.provider_name else ""
             lines.append(f"{sid}: {spoken_time(slot.start.astimezone(tz))}{who}")
-        return (f"Open times for {patient.name}'s {btype.name.lower()}:\n" + "\n".join(lines)
+        return (intro + "\n" + "\n".join(lines)
                 + "\nOffer these, let the caller choose, then call request_slot.")
 
     async def _t_request_slot(self, args: dict) -> str:

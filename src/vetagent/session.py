@@ -388,6 +388,9 @@ class CallSession:
         if check.done() and (check.cancelled() or check.exception()):
             return  # already logged while the reply was held
         verdict = await self._clef_result(check, final=True)
+        if verdict:  # every vote is kept in the call record, so false alarms and near misses can be reviewed
+            self.state.add_action("clef_check", p_emergency=round(verdict.p_emergency, 3), urgency=verdict.urgency,
+                                  ms=round(verdict.ms), flagged=self._clef_flags(verdict))
         if verdict and self._clef_flags(verdict):  # flagged after the reply started: emergency line next
             self.state.end = None
             await self._clef_emergency(text, verdict, replied=True)
@@ -402,7 +405,7 @@ class CallSession:
 
     def _clef_flags(self, v: ClefVerdict) -> bool:
         c = self.settings.clef
-        return v.is_emergency(c.threshold, c.use_urgency_choice)
+        return v.is_emergency(c.threshold, c.use_urgency_choice, c.threshold_when_urgency_disagrees)
 
     async def _clef_result(self, task: asyncio.Task, final: bool) -> ClefVerdict | None:
         """The check's verdict, waiting until hold_reply_ms (final=False: then it's left running) or timeout_s

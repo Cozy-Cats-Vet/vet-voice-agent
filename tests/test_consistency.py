@@ -109,3 +109,58 @@ async def test_voice_message_scenario_runs(settings, script):
     assert s["as_expected"], s
     assert s["fields"]["tools"]["most_common"] == (
         '["record_voice_message", "take_message!", "take_message", "end_call"]')
+
+
+# ---- the scenario test bank (config/scenarios.yaml) ---------------------------------------------------------------
+
+def test_bank_size_and_tags():
+    scenarios = load_scenarios(ROOT / "config" / "scenarios.yaml")
+    assert len(scenarios) >= 55
+    tags = {t for s in scenarios for t in s.tags}
+    for needed in ("emergency", "model_only", "negation", "same_day", "lunch", "holiday", "weekend", "transfer_fails",
+                   "person", "end_of_life", "cats_only", "proxy", "new_client"):
+        assert needed in tags, needed
+
+
+def test_bank_red_flags_match_the_phrase_list():
+    """Free check, no Claude: where a scenario expects red flags, the phrase list fires on its caller lines,
+    and where it expects none, it fires on none. A red-flag edit that breaks a scenario fails here first."""
+    from vetagent.safety import RedFlagDetector
+    from vetagent.script import load_script
+
+    detector = RedFlagDetector(load_script(ROOT / "config" / "script.yaml").red_flags)
+    for sc in load_scenarios(ROOT / "config" / "scenarios.yaml"):
+        if "red_flags" not in sc.expect:
+            continue
+        fired = sorted({h.flag_id for t in sc.turns if not t.startswith("/") and (h := detector.check(t))})
+        assert fired == sorted(sc.expect["red_flags"]), (sc.id, fired)
+
+
+def test_includes_and_excludes_rules():
+    sc = Scenario(id="x", at="2026-12-17T10:00", turns=[], includes={"tools": ["take_message"]},
+                  excludes={"outcome": ["transferred"], "tools": ["find_slots"]})
+    ok = {"flow": "", "urgency": "routine", "outcome": "ended", "tools": ["take_message!", "take_message"],
+          "requests": [], "red_flags": []}
+    assert sc.check_run(ok) == []
+    bad = {**ok, "outcome": "transferred", "tools": ["take_message!", "find_slots"]}
+    assert sc.check_run(bad) == ["tools lacks take_message", "outcome has transferred", "tools has find_slots"]
+
+
+def test_rule_fields_are_checked():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Scenario(id="x", at="2026-12-17T10:00", turns=[], excludes={"outcomes": ["transferred"]})
+    with pytest.raises(ValidationError):
+        Scenario(id="x", at="2026-12-17T10:00", turns=[], includes={"outcome": ["ended"]})
+
+
+async def test_broken_rule_fails_the_scenario(settings, script):
+    sc = Scenario(id="r", at="2026-12-17T10:00", caller="4105550142", turns=["Hi"],
+                  excludes={"outcome": ["still talking"]})
+    summaries, _ = await check([sc], settings, runs=2, script_loader=lambda: script.model_copy(),
+                               llm_factory=lambda: FakeClaude([message(text_block("Hello!"))]))
+    s = summaries[0]
+    assert not s["as_expected"] and s["rules_broken"] == {"outcome has still talking": 2}
+    assert "*rule       outcome has still talking (in 2 of 2 runs)" in format_report(summaries)

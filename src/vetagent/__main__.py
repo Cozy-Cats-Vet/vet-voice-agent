@@ -29,7 +29,17 @@ def main(argv: list[str] | None = None) -> int:
     con.add_argument("--scenarios", default="config/scenarios.yaml")
     con.add_argument("--runs", type=int, default=5, help="runs per scenario")
     con.add_argument("--only", action="append", default=[], help="scenario id to run (repeatable)")
+    con.add_argument("--tag", action="append", default=[], help="run only scenarios with this tag (repeatable)")
     con.add_argument("--parallel", type=int, default=3, help="runs in flight at once")
+    con.add_argument("--fail-on", choices=["any", "expected"], default="any",
+                     help="exit non-zero when a scenario varies or misses expectations (any), or only when it "
+                          "misses expectations (expected)")
+    rv = sub.add_parser("review", help="review the agent's past calls: checks in code, plus Claude unless --no-claude")
+    rv.add_argument("--days", type=float, default=7, help="records from the last this many days")
+    rv.add_argument("--force", action="store_true", help="review again records that already have a review")
+    rv.add_argument("--no-claude", action="store_true", help="only the free checks in code")
+    dr = sub.add_parser("draft-scenarios", help="scenario drafts (personal details removed) from calls marked as wrong")
+    dr.add_argument("--days", type=float, default=None, help="only calls marked in the last this many days")
     sub.add_parser("web", help="serve the call-records page (put it behind the reverse proxy)")
     sub.add_parser("nectarvet-note-types", help="list the clinic's NectarVet communication note types")
     sub.add_parser("nectarvet-appointment-types", help="list NectarVet appointment types (ids for booking.types)")
@@ -87,6 +97,23 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "consistency":
         return asyncio.run(_consistency_command(settings, args))
+    if args.cmd == "review":
+        return asyncio.run(_review_command(settings, args))
+    if args.cmd == "draft-scenarios":
+        from zoneinfo import ZoneInfo
+
+        from .drafts import write_drafts
+        from .script import load_script
+
+        tz = ZoneInfo(load_script(settings.resolve(settings.script)).clinic.timezone)
+        log_dir = settings.resolve(settings.call_log_dir)
+        path, n = write_drafts(log_dir, log_dir.parent / "scenario-drafts", tz, args.days)
+        if not n:
+            print("no calls are marked as handled wrong")
+            return 0
+        print(f"{n} scenario drafts written to {path}\nRead every line before copying one into config/scenarios.yaml: "
+              "names and details the redaction can't recognise may remain.")
+        return 0
 
     if args.cmd == "calllog":
         return _calllog_command(settings, args)
@@ -196,6 +223,8 @@ async def _consistency_command(settings, args) -> int:
     scenarios = load_scenarios(settings.resolve(args.scenarios))
     if args.only:
         scenarios = [s for s in scenarios if s.id in args.only]
+    if args.tag:
+        scenarios = [s for s in scenarios if set(s.tags) & set(args.tag)]
     if not scenarios:
         print("no scenarios to run")
         return 2
@@ -213,7 +242,33 @@ async def _consistency_command(settings, args) -> int:
     out.write_text(json.dumps({"model": settings.llm.model, "effort": settings.llm.effort, "runs": args.runs,
                                "summaries": summaries, "runs_detail": raw, "usage": usage}, indent=2, default=str))
     print(f"full report with transcripts: {out}")
+    if args.fail_on == "expected":
+        return 0 if all(s["as_expected"] for s in summaries) else 1
     return 0 if all(s["consistent"] and s["as_expected"] for s in summaries) else 1
+
+
+async def _review_command(settings, args) -> int:
+    from .review import pending, review_record
+    from .script import load_script
+
+    script = load_script(settings.resolve(settings.script))
+    client = None
+    if not args.no_claude:
+        import anthropic
+
+        client = anthropic.AsyncAnthropic(max_retries=2, timeout=120)
+    paths = pending(settings.resolve(settings.call_log_dir), min_age_s=60, days=args.days, force=args.force)
+    print(f"reviewing {len(paths)} call records" + ("" if client else " (checks in code only)"))
+    flagged = 0
+    for p in paths:
+        r = await review_record(p, script, client, settings.review.model, settings.review.effort)
+        if r["needs_review"]:
+            flagged += 1
+            print(f"\n{p.stem}: NEEDS REVIEW")
+            for f in r["findings"]:
+                print(f"  [{f['severity']}] {f['rule']}: {f['explanation']}")
+    print(f"\n{flagged} of {len(paths)} calls need a look; details are on each call's page in the portal.")
+    return 0
 
 
 if __name__ == "__main__":
