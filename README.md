@@ -699,6 +699,31 @@ family, other people) can't be caught reliably, so a person reads every line, re
 question the agent should ask next, checks the expectations, and only then copies the draft into
 `config/scenarios.yaml` (tag `from_real_call`). The drafts file stays out of git (`logs/` is ignored).
 
+## Branches, merging and releases
+
+History stays linear, with no merge commits:
+
+- **Work happens on a branch off `development`** and goes back in through a pull request into `development`.
+- **Pull requests are squash-merged.** It's the only merge button the repository allows (merge commits and rebase
+  merging are switched off), so each PR becomes one commit on `development`, titled with the PR title and carrying
+  the PR description. The branch is deleted automatically once it merges.
+- **Releases fast-forward `main` to `development`**, not through a pull request:
+
+  ```
+  git fetch origin
+  git push origin origin/development:main
+  ```
+
+  `main` then points at exactly the same commit as `development`, so there is no merge commit and the two never
+  drift apart. The push is refused if `main` has anything `development` doesn't (it is a fast-forward only, never
+  `--force`); if that happens, fast-forward `development` to `main` first (`git push origin origin/main:development`)
+  and check what was on `main`. Pushes to both branches run `pytest` (see Automated checks), so check that the run on
+  `development` passed before releasing.
+- **Don't open a pull request from `development` into `main`**: GitHub would squash it into a new commit on `main`,
+  and the next release would show the same changes again or conflict.
+
+Older history (before December 2026) still has the merge commits from that time; it isn't rewritten.
+
 ## Automated checks
 
 `.github/workflows/tests.yml` runs on GitHub:

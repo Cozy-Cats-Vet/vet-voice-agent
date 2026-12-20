@@ -11,6 +11,17 @@ Any change, and above all a significant one, updates the documentation to match 
 
 A PR description says which docs it updated. If a change truly needs no doc update, say so there.
 
+## Git workflow: no merge commits
+
+- Branch from `development` and open the PR against `development`. PRs are squash-merged (the repository allows
+  nothing else) and the branch is deleted on merge.
+- Release by fast-forwarding `main` to `development`: `git fetch origin && git push origin origin/development:main`.
+  Never open or merge a `development` -> `main` PR, never force-push `main`, and never rewrite existing history.
+- If the fast-forward is refused, `main` has commits `development` lacks: fast-forward `development` to `main`
+  first and tell the person what was on `main`.
+- The cloud session's GitHub proxy may refuse pushes to `main`/`development`; run them from the person's computer
+  (Remote Control) instead.
+
 ## Tests
 
 `pip install -e ".[dev,web]"` then `pytest`. Edits to red flags must keep `tests/test_red_flags.py` passing, including
