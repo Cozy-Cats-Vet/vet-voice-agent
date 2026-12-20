@@ -162,6 +162,44 @@ src/vetagent/drafts.py      scenario drafts, with personal details removed, from
 
 ## Setup
 
+### Accounts and keys
+
+Secrets go in `.env` (git-ignored); everything else in `config/settings.yaml`.
+
+| Account | What to get | Goes in | Needed for |
+|---|---|---|---|
+| Anthropic (Claude) | An API key from console.anthropic.com | `ANTHROPIC_API_KEY` | The agent's conversation; staff-call summaries; after-call review |
+| Deepgram | An API key | `DEEPGRAM_API_KEY` | The agent's speech in and out; staff-call transcripts |
+| NectarVet | OAuth `client_id` and `client_secret` from NectarVet, the integration enabled in the clinic's NectarVet, and a staff user to file calls under | `NECTARVET_CLIENT_ID`, `NECTARVET_CLIENT_SECRET`; `pims.nectarvet` | Client lookups, call notes, appointment requests ([NectarVet](#nectarvet)) |
+| Grandstream UCM: SIP extension | An extension for the agent (e.g. 6100) and its password | `SIP_PASSWORD`; `sip` | Taking calls at all ([PBX](#pbx-grandstream-ucm-or-any-sip-pbx)) |
+| Grandstream UCM: AMI user | A read-only AMI user (`read = call,cdr`) | `AMI_SECRET`; `callpop.ami_*` | Call pop, and grouping a transferred call's recordings (optional) |
+| NAS | The UCM's recordings share mounted on the server | `RECORDINGS_HOST_PATH` | Staff calls (optional) |
+| Cloudflare | Account ID and an API token with Workers AI Read + Edit | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | The second emergency check, Clef (optional) |
+| Google Chat | An incoming webhook per space (open hours, after hours) | `GOOGLE_CHAT_WEBHOOK_OPEN_HOURS`, `GOOGLE_CHAT_WEBHOOK_AFTER_HOURS` | Urgent-message alerts (optional) |
+| GitHub | `ANTHROPIC_API_KEY` as a repository secret | Repository settings | The hand-started scenario check in CI (optional, [Automated checks](#automated-checks)) |
+
+### What to configure
+
+In roughly this order:
+
+1. **Phone system:** the agent's extension, codecs, transfers, caller ID and keypad ([PBX](#pbx-grandstream-ucm-or-any-sip-pbx),
+   [Caller ID](#caller-id-on-transferred-calls), [Keypad](#keypad-entry-dtmf)), and the front-desk ring group's
+   timeout for attended transfers ([Transfers to staff](#transfers-to-staff)).
+2. **NectarVet:** credentials, permissions, the staff user and the communication type for calls ([NectarVet](#nectarvet)),
+   then the bookable visit types ([Booking setup](#booking-setup)). Start in read-only mode.
+3. **The call script** (`config/script.yaml`): clinic details, hours, holidays, lunch, the emergency referral,
+   mailboxes, callback promises, triage and emergency phrases, for the vet's sign-off
+   ([call-handling.md](call-handling.md#14-changing-the-rules), [Messages](#messages-voicemail-replacement)).
+4. **Portal access:** the reverse proxy, `web.allowed_hosts`, a sign-in for `/admin` and `/staff`, and `web.public_url`
+   ([Call records page](#call-records-page), Access; [Script page](#script-page-editing-scriptyaml)).
+5. **Optional features**, each off until set up: [Alerts](#alerts-google-chat), [Staff calls](#staff-calls-call-summaries),
+   [Call pop](#call-pop-setup), the Clef emergency check (`clef` in settings, tested with `bench/clef/README.md`;
+   [call-handling.md](call-handling.md#6-how-emergencies-are-caught)), and [After-call review](#after-call-review).
+6. **Retention:** `keep_call_records_days` and `prune_at` ([Record retention](#record-retention)).
+7. **Report prices** if list prices change (`reports:`; [Reports page](#reports-page)).
+8. **Test before real callers:** `simulate`, then `sip-test` against the PBX, then `run` with test calls
+   ([Commands](#commands)), and the scenario check ([Consistency check](#consistency-check)).
+
 ### On the clinic server (Docker)
 
 The clinic server needs only Docker and the repository: the image installs the Python package and builds pjsua2 (the
