@@ -215,7 +215,7 @@ flowchart TD
 21. **End-of-life wording**, what to offer (cremation, ashes, stopping reminders), and the sympathy line.
 22. **Cats-only handling:** wording for other animals, and that emergencies for other animals get the emergency referral.
 23. **Clinic details:** name, phone, address and hours are the real ones (Monday to Friday 8 to 5:30, lunch 12 to 1, weekends closed). Services and the emergency hospital are still sample values: the clinic refers to several emergency hospitals and lists them at cozycats.vet/emergencies, and the after-hours wording is waiting on the clinic's current voicemail.
-24. **Test calls:** 59 scripted calls (emergencies, calm answers, same-day problems at every time of day, routine visits, messages, end of life, cats only) are replayed through Ava after every change, each with the outcome we think is right (for example: "vomiting twice, no blood, still playing" must never be treated as an emergency; a same-day problem at lunch becomes a message, not a transfer). Please read the list in the call script's test file (`config/scenarios.yaml`) and say where the expected outcome is wrong.
+24. **Test calls:** 59 scripted calls (emergencies, calm answers, same-day problems at every time of day, routine visits, messages, end of life, cats only) are replayed through Ava after significant changes, each with the outcome we think is right (for example: "vomiting twice, no blood, still playing" must never be treated as an emergency; a same-day problem at lunch becomes a message, not a transfer). Please read the list in the call script's test file (`config/scenarios.yaml`) and say where the expected outcome is wrong.
 
 ### Items that look clinically risky
 

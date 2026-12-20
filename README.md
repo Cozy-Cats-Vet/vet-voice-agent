@@ -69,7 +69,7 @@ src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -
 src/vetagent/consistency.py replays config/scenarios.yaml through Claude and scores the decisions
 src/vetagent/review.py      after-call review of the agent's calls: checks in code plus a grade by Claude
 src/vetagent/drafts.py      scenario drafts, with personal details removed, from calls marked as wrong
-.github/workflows/tests.yml pytest on every PR; the scenario check on decision changes and weekly
+.github/workflows/tests.yml pytest on every PR and push; the scenario check only when started by hand
 ```
 
 ## Setup
@@ -693,10 +693,10 @@ question the agent should ask next, checks the expectations, and only then copie
 
 `.github/workflows/tests.yml` runs on GitHub:
 - **`pytest`** on every pull request and every push to `main` and `development`. Free; no keys needed.
-- **The scenario check** (`consistency --runs 3 --fail-on expected`, real Claude, mock PIMS, Clef off) when a pull
-  request changes `config/script.yaml`, `config/scenarios.yaml` or the agent code that makes decisions (`tools.py`,
-  `llm.py`, `session.py`, `safety.py`, `clef.py`, `script.py`, `consistency.py`), every Monday at 6 AM Eastern to
-  catch model drift, and by hand (Actions > tests > Run workflow, with the runs per scenario and an optional tag).
+- **The scenario check** (`consistency --runs 3 --fail-on expected`, real Claude, mock PIMS, Clef off) only when
+  started by hand (Actions > tests > Run workflow, with the runs per scenario and an optional tag). It never runs on
+  its own, so pushes and pull requests cost nothing; run it (or `python -m vetagent consistency` locally) after a
+  change to `config/script.yaml` or the agent code that makes decisions.
   It needs the `ANTHROPIC_API_KEY` repository secret (Settings > Secrets and variables > Actions); without it the job
   notes that it was skipped and passes. The text report and the JSON with every transcript are kept as the
   `scenario-report` artifact for 30 days; they hold only scripted calls, never real callers. A full run costs about
