@@ -21,7 +21,7 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
   a lower priority. Files untouched for a day are taken as finished at once.
 - **Skipped recordings.** Recordings on `agent_extensions` (the AI agent's own calls, which it already transcribes)
   and recordings shorter than `min_seconds` are not sent anywhere.
-- **Transcription.** One HTTPS request per recording with `mip_opt_out=true` (not used for Deepgram's model
+- **Transcription.** One HTTPS request per recording (`deepgram_model` nova-3, `language` en-US) with `mip_opt_out=true` (not used for Deepgram's model
   training), `redact=pci` (card numbers masked), speaker labels (`diarize`, or `multichannel` if the UCM records
   each side on its own channel) and `stt.keyterms` + `calllog.keyterms` as vocabulary hints. `parallel` requests at
   once; a failure is retried after `retry_after_s`, up to `max_attempts`, then shown on the queue page with a
@@ -90,6 +90,9 @@ python -m vetagent calllog status       # counts, queued audio, the next 20 reco
 python -m vetagent calllog requeue 123  # try recording 123 again
 python -m vetagent calllog import OLD_DB [--transcripts DIR] [--summarize]
 ```
+
+`--old-transcripts` is the folder the old container kept its .txt files in (default `/data/transcripts`, call-log's
+own path); `--transcripts` is where they are now.
 
 ## Not ported
 
