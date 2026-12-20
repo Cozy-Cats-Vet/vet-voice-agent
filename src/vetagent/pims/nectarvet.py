@@ -20,13 +20,20 @@ patients read, communications write. Appointment permissions come later.
 Things to confirm in the sandbox (marked VERIFY below):
 - The phone format clientsByPhoneNum expects.
 - Whether CommunicationCreateSchema.patientId takes PatientSchema.id or .patientId.
+
+Read-only mode (pims.nectarvet.read_only): lookups still call the real API, but the two
+writes (addCommunication and addOnlineAppointment) are not sent. Each is logged at WARNING
+with the full variables it would have sent, and returns a made-up id starting "readonly-"
+so the rest of the call carries on as normal.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+import uuid
 from datetime import datetime, timedelta
 
 import httpx
@@ -105,6 +112,7 @@ class NectarVetClient:
         communication_type: str = "PHONE",
         location: str = "",
         timeout_s: float = 5.0,
+        read_only: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         missing = [n for n, v in {"host": host, "client_id": client_id, "client_secret": client_secret,
@@ -118,6 +126,10 @@ class NectarVetClient:
         self.employee_id = employee_id
         self.communication_type = communication_type
         self.location = location or None
+        self.read_only = read_only
+        if read_only:
+            log.warning("NectarVet is in read-only mode: lookups use the real API, call notes and appointment "
+                        "requests are logged instead of sent (pims.nectarvet.read_only)")
         self._http = httpx.AsyncClient(timeout=timeout_s, transport=transport)
         self._token: str | None = None
         self._token_expires = 0.0
@@ -184,9 +196,23 @@ class NectarVetClient:
         # Keep it small for the phone conversation.
         return await self._with_patients(nodes[:5])
 
+    def _skip_write(self, operation: str, variables: dict) -> str:
+        """Read-only mode: log the write that would have been sent and return a made-up id."""
+        fake_id = f"readonly-{uuid.uuid4().hex[:8]}"
+        log.warning("NectarVet read-only: skipped %s (would-be id %s), variables: %s",
+                    operation, fake_id, json.dumps(variables, default=str, ensure_ascii=False))
+        return fake_id
+
+    def _require_employee(self, what: str) -> None:
+        if self.employee_id:
+            return
+        if self.read_only:
+            log.warning("pims.nectarvet.employee_id is empty; the real %s would be refused", what)
+            return
+        raise NectarVetError(f"pims.nectarvet.employee_id is required {what}")
+
     async def log_communication(self, comm: Communication) -> str:
-        if not self.employee_id:
-            raise NectarVetError("pims.nectarvet.employee_id is required to log communications")
+        self._require_employee("to log communications")
         body = ""
         for r in comm.requests:
             if r.get("type") == "appointment" and r.get("new_client"):
@@ -214,6 +240,8 @@ class NectarVetClient:
                 "contactDatetime": comm.started_at.isoformat(),
             }
         }
+        if self.read_only:
+            return self._skip_write("addCommunication", variables)
         data = await self.graphql(M_ADD_COMMUNICATION, variables)
         return str((data.get("addCommunication") or {}).get("id", ""))
 
@@ -243,8 +271,7 @@ class NectarVetClient:
         return slots
 
     async def create_appointment_request(self, req: AppointmentRequest) -> str:
-        if not self.employee_id:
-            raise NectarVetError("pims.nectarvet.employee_id is required (creatorUid for appointment requests)")
+        self._require_employee("(creatorUid for appointment requests)")
         variables = {
             "input": {
                 "creatorUid": self.employee_id,
@@ -264,6 +291,8 @@ class NectarVetClient:
                 "metaLocation": self.location,
             }
         }
+        if self.read_only:
+            return self._skip_write("addOnlineAppointment", variables)
         data = await self.graphql(M_ADD_ONLINE_APPOINTMENT, variables)
         appt = data.get("addOnlineAppointment") or {}
         if appt.get("status") and appt["status"] not in ("ONLINE_REQUESTED", "NOT_CONFIRMED"):

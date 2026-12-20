@@ -490,6 +490,14 @@ To turn it on:
 5. Run `python -m vetagent nectarvet-note-types` and set `communication_type` to the phone-call key (default `PHONE`).
 6. Set `pims.provider: nectarvet`.
 
+**Read-only mode.** Set `pims.nectarvet.read_only: true` to run against real records without changing them. Client,
+pet, open-slot and setup lookups still call NectarVet. The two writes, the call note (`addCommunication`) and the
+appointment request (`addOnlineAppointment`), are not sent. Each one is logged at WARNING as
+`NectarVet read-only: skipped <operation> (would-be id readonly-…), variables: {…}` with the full payload it would have
+sent, and returns a made-up id starting `readonly-`, which is what the call record stores. Callers hear nothing
+different. The agent logs a warning at startup while this is on, and in this mode a blank `employee_id` gives a
+warning instead of an error. Read-only access to clients and patients (and appointments, for slots) is enough.
+
 Still to confirm in the sandbox (marked `VERIFY` in the code): the phone format `clientsByPhoneNum` expects (digits only is assumed), and whether `addCommunication.patientId` takes `PatientSchema.id` or `patientId`.
 
 **MCP:** NectarVet says an MCP endpoint is coming. When it ships, there are two ways to use it:
@@ -558,7 +566,9 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
   its own user. Set `keep_call_records_days` to delete records and recordings after that many days (0 keeps them).
   `config/settings.yaml` and `.env` are git-ignored.
 - **Logs:** what callers say and key in is logged only with `-v` (debug). Normal logs carry call events and numbers;
-  the full transcript lives in the call record. Google Chat webhook URLs are never logged.
+  the full transcript lives in the call record. Google Chat webhook URLs are never logged. Exception: with
+  `pims.nectarvet.read_only` on, each skipped call note is logged in full (summary, requests and transcript), so
+  protect and rotate those logs like the call records.
 - **Web page:** besides the reverse proxy, you can set `web.allowed_hosts` so the page answers only to its own name.
 - **Clef emergency check** (`clef`, off by default): the last few lines of what was said on the call (by default 6)
   go to Cloudflare Workers AI with each caller line. Cloudflare lists the model as zero data retention. No records
@@ -598,7 +608,7 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 
 ## What has been tested
 
-- **`pytest`: 387 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 392 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
@@ -637,7 +647,8 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
     restart recovery, joining a transfer's legs (never with an unrelated call), the summary prompt and red flags,
     the old call-log import, and the portal list, detail, audio and queue pages.
   - **NectarVet client** against a mock shaped like the docs: field mapping, tokens, permission errors,
-    `addCommunication`.
+    `addCommunication`, and read-only mode (lookups and slots still sent, call notes and appointment requests skipped
+    and logged with their payload and a `readonly-` id, the setting passed through).
 - **SIP against a local Asterisk PBX** (`sip-test` mode): registration, answering, two-way audio (beep and echo), and
   blind transfer to the "front desk" extension. A call from an address outside `sip.allowed_sources` was refused with
   403.
