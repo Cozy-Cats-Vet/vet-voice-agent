@@ -91,7 +91,10 @@ script: "config/script.yaml"
 call_log_dir: "logs/calls"         # JSON transcript + summary per call
 live_status_file: "logs/live_calls.json"   # the agent's current calls, read by the portal's Live page
 keep_call_records_days: 0           # delete call records and recordings older than this (0 = keep forever).
+                                    # Covers agent call records, recordings and voice messages, inbox read marks,
+                                    # and staff-call transcripts and summaries (not the NAS recordings).
                                     # CLINIC: pick a period that fits your records policy.
+prune_at: "03:00"                   # clinic time (24-hour HH:MM) when the portal deletes them, once a day
 
 web:
   # Call-records page: python -m vetagent web

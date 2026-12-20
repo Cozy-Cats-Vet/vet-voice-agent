@@ -108,6 +108,8 @@ class CallLogStore:
         self.conn.row_factory = sqlite3.Row
         with self._lock:
             self.conn.execute("PRAGMA journal_mode=WAL")
+            # Deleted transcripts (retention) are overwritten on disk, not just unlinked from the tree.
+            self.conn.execute("PRAGMA secure_delete=ON")
             self.conn.executescript(SCHEMA)
             self.conn.commit()
 
