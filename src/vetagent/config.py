@@ -22,6 +22,14 @@ class SipSettings(BaseModel):
     realm: str = "*"  # the PBX's digest realm; "*" answers any realm's challenge
     local_port: int = 5062
     transfer_target: str
+    # attended: the agent rings transfer_target itself and hands the caller over only once someone answers; if nobody
+    # answers within transfer_ring_s the caller stays with the agent (message or try again). blind: REFER straight
+    # away, and the phone system decides what happens if nobody answers.
+    transfer_mode: Literal["attended", "blind"] = "attended"
+    transfer_ring_s: float = 24.0  # about four rings (US ring cycle: 2 s on, 4 s off)
+    # attended: the desk phone shows the caller's name, number and urgency while it rings (P-Asserted-Identity),
+    # and whoever answers first hears one line (who, why) before the caller is connected.
+    transfer_announce: bool = True
     max_concurrent_calls: int = 4
     log_level: int = 3
     # Caller IDs shorter than this are internal extensions (front desk, IVR), not the caller's phone.
@@ -224,6 +232,7 @@ class Settings(BaseModel):
     review: ReviewSettings = Field(default_factory=ReviewSettings)
     script: str = "config/script.yaml"
     call_log_dir: str = "logs/calls"
+    live_status_file: str = "logs/live_calls.json"  # the agent's current calls, for the portal's Live page
     keep_call_records_days: int = 0  # 0 = keep forever; otherwise records and audio older than this are deleted
     base_dir: Path = Path(".")
 

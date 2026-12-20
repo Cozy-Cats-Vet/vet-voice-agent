@@ -15,6 +15,7 @@ import gc
 import logging
 import queue
 import threading
+import time
 from typing import Callable
 
 import anthropic
@@ -22,12 +23,15 @@ import pjsua2 as pj
 
 from ..callerid import CallerId, caller_id_from_message, request_method
 from ..config import Settings
+from ..live import HEARTBEAT_S, LiveCalls
 from ..pims import PimsClient
 from ..script import Script
 from ..session import CallSession
 from ..speech import FRAME_BYTES, FRAME_MS, SAMPLE_RATE
 from ..speech.deepgram import DeepgramSTT, DeepgramTTS
 from .sources import SourceFilter
+from .handoff import identity_header
+from .tones import ringback
 
 log = logging.getLogger(__name__)
 
@@ -138,8 +142,8 @@ class SipCallControl:
     def __init__(self, call: "AgentCall"):
         self.call = call
 
-    async def transfer(self, target: str) -> bool:
-        return await self.call.transfer(target)
+    async def transfer(self, target: str, announce: bytes = b"", display: str = "", number: str = "") -> bool:
+        return await self.call.transfer(target, announce=announce, display=display, number=number)
 
     async def hangup(self) -> None:
         await asyncio.wrap_future(self.call.agent.main.run(self.call.safe_hangup))
@@ -176,6 +180,7 @@ class AgentCall(pj.Call):
             self._disconnected = True
             if self.session:
                 self.agent.runner.submit(self.session.caller_hung_up())
+            self.agent.live.remove(self.call_id_str)
             self.agent.forget(self)
 
     def onCallMediaState(self, prm):
@@ -255,6 +260,7 @@ class AgentCall(pj.Call):
 
     def _start_session(self) -> None:
         a = self.agent
+        a.live.add(self.call_id_str, self.caller_number)
         if a.echo_test:
             from .echo import EchoSession
 
@@ -274,6 +280,7 @@ class AgentCall(pj.Call):
             caller_id=self.caller_id,
             call_ref=self.call_id_str,
             transfer_target=a.settings.sip.transfer_target,
+            live=a.live,
         )
         fut = a.runner.submit(self.session.start())
         fut.add_done_callback(self._session_started)
@@ -283,7 +290,13 @@ class AgentCall(pj.Call):
             log.error("session failed to start: %s", fut.exception())
             self.agent.main.run(self.safe_hangup)
 
-    async def transfer(self, target: str) -> bool:
+    async def transfer(self, target: str, announce: bytes = b"", display: str = "", number: str = "") -> bool:
+        if self.agent.settings.sip.transfer_mode == "blind":
+            return await self._blind_transfer(target)
+        return await self._attended_transfer(target, announce, display, number)
+
+    async def _blind_transfer(self, target: str) -> bool:
+        """REFER straight away. True once the PBX reports the transfer went through."""
         loop = asyncio.get_running_loop()
         self._xfer_future = loop.create_future()
 
@@ -300,6 +313,102 @@ class AgentCall(pj.Call):
             await asyncio.wrap_future(self.agent.main.run(self.safe_hangup))
         return ok
 
+    async def _attended_transfer(self, target: str, announce: bytes = b"", display: str = "",
+                                 number: str = "") -> bool:
+        """Ring the front desk on a second call while the caller hears ringback. Only when someone answers is the
+        caller handed over (REFER with Replaces), so the caller is never left ringing an empty desk. False if nobody
+        answered within transfer_ring_s, the desk was busy, or the hand-over failed: the caller is still with us.
+
+        `display` and `number` are sent as P-Asserted-Identity on the ringing call, so the desk phone can show who
+        is being transferred (if the PBX trusts the agent's identity headers). `announce` (PCM) is played to whoever
+        answers before the hand-over: one line saying who the caller is and why."""
+        a = self.agent
+        ring_s = a.settings.sip.transfer_ring_s
+        consult = ConsultCall(a, a.account)
+        prm = pj.CallOpParam(True)
+        if display or number:
+            h = pj.SipHeader()
+            h.hName = "P-Asserted-Identity"
+            h.hValue = identity_header(display, number or a.settings.sip.username, a.settings.sip.domain)
+            prm.txOption.headers.append(h)
+
+        def dial():
+            consult.makeCall(target, prm)
+
+        try:
+            await asyncio.wrap_future(a.main.run(dial))
+        except Exception as exc:
+            log.warning("could not ring %s for the transfer: %s", target, exc)
+            return False
+        log.info("ringing %s for an attended transfer (up to %.0f s)", target, ring_s)
+        started = time.monotonic()
+        played_ms = 0
+        try:
+            while True:
+                if self._disconnected:
+                    log.info("caller hung up while the front desk was ringing")
+                    return False
+                if consult.answered:
+                    break
+                if consult.ended:
+                    log.info("transfer target %s didn't take the call (%s)", target, consult.end_reason)
+                    return False
+                if time.monotonic() - started >= ring_s:
+                    log.info("nobody answered %s within %.0f s", target, ring_s)
+                    return False
+                while self.playback.pending_ms() < 300:  # keep a little ringback queued, no more
+                    self.playback.write(ringback(played_ms, 100))
+                    played_ms += 100
+                await asyncio.sleep(0.05)
+        finally:
+            self.playback.clear()
+            if not consult.answered or self._disconnected:
+                await asyncio.wrap_future(a.main.run(consult.safe_hangup))
+                a.keep_alive(consult)
+
+        if announce:
+            log.info("%s answered: telling them who it is", target)
+            consult.playback.write(announce)
+            deadline = time.monotonic() + 15
+            while (consult.playback.pending_ms() > 0 and not consult.ended and not self._disconnected
+                   and time.monotonic() < deadline):
+                while self.playback.pending_ms() < 300:  # the caller keeps hearing ringback meanwhile
+                    self.playback.write(ringback(played_ms, 100))
+                    played_ms += 100
+                await asyncio.sleep(0.05)
+            self.playback.clear()
+            if consult.ended or self._disconnected:
+                log.info("the transfer ended during the introduction (%s)",
+                         "caller hung up" if self._disconnected else f"desk hung up: {consult.end_reason}")
+                await asyncio.wrap_future(a.main.run(consult.safe_hangup))
+                a.keep_alive(consult)
+                return False
+            await asyncio.sleep(0.3)  # let the last words leave before the line is handed over
+        log.info("%s answered: handing the caller over", target)
+        loop = asyncio.get_running_loop()
+        self._xfer_future = loop.create_future()
+
+        def do_replace():
+            self.xferReplaces(consult, pj.CallOpParam(True))
+
+        try:
+            await asyncio.wrap_future(a.main.run(do_replace))
+            ok = await asyncio.wait_for(self._xfer_future, timeout=10)
+        except Exception as exc:
+            log.warning("hand-over to %s failed: %s", target, exc)
+            ok = False
+        if not ok:
+            # Someone picked up but the PBX refused the hand-over. Don't leave them on a silent line.
+            log.error("the PBX refused the attended transfer to %s; check that the extension may transfer (REFER "
+                      "with Replaces)", target)
+            await asyncio.wrap_future(a.main.run(consult.safe_hangup))
+            a.keep_alive(consult)
+            return False
+        await asyncio.wrap_future(a.main.run(self.safe_hangup))
+        await asyncio.wrap_future(a.main.run(consult.safe_hangup))  # usually the PBX has already ended it
+        a.keep_alive(consult)
+        return True
+
     def safe_hangup(self) -> None:
         if not self._disconnected:
             try:
@@ -308,7 +417,44 @@ class AgentCall(pj.Call):
                 log.debug("hangup: %s", exc.info())
 
 
+class ConsultCall(pj.Call):
+    """The agent's own call to the front desk during an attended transfer. No audio is bridged: the caller is
+    handed over the moment someone answers. State is read from the asyncio side; plain attributes are enough."""
+
+    def __init__(self, agent: "SipAgent", account: pj.Account):
+        super().__init__(account)
+        self.agent = agent
+        self.answered = False
+        self.ended = False
+        self.end_reason = ""
+        self.playback = PlaybackBuffer()  # the introduction the desk hears once they answer
+        self.bridge: MediaBridge | None = None
+
+    def onCallState(self, prm):
+        info = self.getInfo()
+        if info.state == pj.PJSIP_INV_STATE_CONFIRMED:
+            self.answered = True
+        elif info.state == pj.PJSIP_INV_STATE_DISCONNECTED:
+            self.ended = True
+            self.end_reason = f"{info.lastStatusCode} {info.lastReason}".strip()
+
+    def onCallMediaState(self, prm):
+        info = self.getInfo()
+        for mi in info.media:
+            if mi.type == pj.PJMEDIA_TYPE_AUDIO and mi.status == pj.PJSUA_CALL_MEDIA_ACTIVE and self.bridge is None:
+                self.bridge = MediaBridge(lambda pcm: None, self.playback)  # we only talk; the desk isn't heard
+                self.bridge.startTransmit(self.getAudioMedia(mi.index))
+
+    def safe_hangup(self) -> None:
+        if not self.ended:
+            try:
+                self.hangup(pj.CallOpParam(True))
+            except pj.Error as exc:
+                log.debug("consult hangup: %s", exc.info())
+
+
 _DTMF_IS_UPDATE = getattr(pj, "PJMEDIA_STREAM_DTMF_IS_UPDATE", 1)
+
 
 
 def _set_if_pending(fut: asyncio.Future, value) -> None:
@@ -324,6 +470,10 @@ class AgentAccount(pj.Account):
     def onRegState(self, prm):
         info = self.getInfo()
         log.info("registration: %s %s (active=%s)", info.regStatus, info.regStatusText, info.regIsActive)
+        if not info.regIsActive:
+            log.warning("not registered with the phone system (%s %s): calls can't reach the agent",
+                        info.regStatus, info.regStatusText)
+        self.agent.live.registration(info.regIsActive, f"{info.regStatus} {info.regStatusText}".strip())
 
     def onIncomingCall(self, prm):
         source = prm.rdata.srcAddress
@@ -372,7 +522,8 @@ class SipAgent:
         sip = settings.sip
         self.sources = SourceFilter(sip.allowed_sources or [sip.registrar])
         log.info("accepting calls only from %s", ", ".join(sorted(self.sources.allowed)) or "nowhere (check sip.allowed_sources)")
-        self._graveyard: list[AgentCall] = []
+        self._graveyard: list[pj.Call] = []
+        self.live = LiveCalls(settings.resolve(settings.live_status_file))
         self._stop = threading.Event()
         self.ep: pj.Endpoint | None = None
         self.account: AgentAccount | None = None
@@ -380,6 +531,9 @@ class SipAgent:
     def forget(self, call: AgentCall) -> None:
         self.calls.pop(call.call_id_str, None)
         self._graveyard.append(call)  # keep the Python object alive until pjsua2 is done with it
+
+    def keep_alive(self, call: pj.Call) -> None:
+        self._graveyard.append(call)  # a consult call: same reason
 
     def stop(self) -> None:
         self._stop.set()
@@ -419,15 +573,21 @@ class SipAgent:
         self.account.create(acfg)
         log.info("registering %s at %s (listening on UDP %d)", acfg.idUri, s.registrar, s.local_port)
 
+        self.live.write()
+        last_beat = time.monotonic()
         try:
             while not self._stop.is_set():
                 ep.libHandleEvents(20)
                 self.main.drain()
+                if time.monotonic() - last_beat >= HEARTBEAT_S:  # lets the portal tell a quiet agent from a stopped one
+                    self.live.write()
+                    last_beat = time.monotonic()
         finally:
             self._shutdown()
 
     def _shutdown(self) -> None:
         log.info("shutting down")
+        self.live.clear()
         for call in list(self.calls.values()):
             call.safe_hangup()
         for _ in range(25):  # let BYEs and the un-REGISTER go out
