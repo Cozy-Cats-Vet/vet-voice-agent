@@ -2,7 +2,7 @@
 
 *For the veterinarian and practice manager. Everything below comes from the receptionist's current call script and settings. Where something is a placeholder, still undecided, or depends on how the phone system is set up, it says so.*
 
-> **Placeholders to replace before go-live.** The clinic's name (Cozy Cats Vet), phone (301-587-0052), address (10 Post Office Road, Suite 223, Silver Spring, MD 20910) and weekday hours are now the real ones. Still sample values: the emergency hospital ("Maryland Veterinary Emergency Center", 456 Route 40, Ellicott City, 410-555-0911) and the front-desk extension calls are handed to are all **sample values**. The receptionist is called **"Ava"**. It is currently connected to test records, not the live NectarVet records.
+> **Placeholders to replace before go-live.** The clinic's name (Cozy Cats Vet), phone (301-587-0052), address (10 Post Office Road, Suite 223, Silver Spring, MD 20910) and weekday hours are now the real ones. Still sample values: the emergency hospital ("Maryland Veterinary Emergency Center", 456 Route 40, Ellicott City, 410-555-0911) and the front-desk extension calls are handed to. The receptionist is called **"Ava"**. It is currently connected to test records, not the live NectarVet records.
 
 ## 1. Summary
 

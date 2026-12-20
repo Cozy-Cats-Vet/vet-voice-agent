@@ -656,6 +656,15 @@ The result is saved in the call record under `review`. A call with any high or m
 chip, the call list has a **Needs review** filter, and the call page has an **After-call review** card. To review past
 calls: `python -m vetagent review --days 7` (`--no-claude` for the checks in code only, `--force` to review again).
 
+**Cost.** Only the agent's own calls are graded, one Claude request each: about 3,000 to 6,000 input tokens (the rules,
+decision rules and triage lists, plus a typical transcript and action list) and up to about 800 output tokens. At
+Sonnet 5.5 prices ($2 / $10 per million input / output tokens, December 2026) that is roughly 1 to 2 cents a call.
+The clinic gets about 1,070 inbound calls a month (old call-log data, Aug and Dec 2026), so even if the agent took
+every one the review would cost about $10–20 a month; in practice the agent answers only the calls the front desk
+passes to it, so less. With `review.model: claude-haiku-5-5` ($0.10 / $0.50 per million) it is about a tenth of a
+cent a call, around $1 a month at most. With `review.use_claude: false` only the free checks in code run and nothing
+is sent anywhere. Long calls cost proportionally more (the transcript is most of the input).
+
 ### Calls handled wrong become test calls
 
 Each call page has a **Was this call handled wrong?** form: staff pick the urgency it should have had and say what
