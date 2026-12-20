@@ -67,6 +67,12 @@ pims:
     employee_id: ""                        # NectarVet user id the AI's call notes are filed under
     communication_type: "PHONE"            # note type key; list them with: python -m vetagent nectarvet-note-types
     location: ""                           # metaLocation, only for multi-location practices
+    read_only: false                       # true = trial run against real records: client, pet and open-slot
+                                           # lookups still use the API, but call notes (addCommunication) and
+                                           # appointment requests (addOnlineAppointment) are NOT sent. Each is
+                                           # logged at WARNING with the full payload, and gets a fake
+                                           # "readonly-..." id. The log then holds transcripts: treat it like
+                                           # the call records.
 
 script: "config/script.yaml"
 call_log_dir: "logs/calls"         # JSON transcript + summary per call

@@ -78,6 +78,7 @@ class NectarVetSettings(BaseModel):
     employee_id: str = ""  # NectarVet staff user the AI's call notes are filed under
     communication_type: str = "PHONE"  # communication note type key
     location: str = ""  # metaLocation for multi-location clinics; blank for single-location
+    read_only: bool = False  # lookups still hit the API; call notes and appointment requests are logged, not sent
 
 
 class PimsSettings(BaseModel):

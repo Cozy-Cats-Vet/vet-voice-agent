@@ -161,3 +161,72 @@ async def test_create_request_is_pending_online_request():
     assert inp["status"] == "ONLINE_REQUESTED" and inp["isOnlineRequest"] is True
     assert inp["creatorUid"] == "emp1" and inp["assignedUid"] == "e1" and inp["appointmentTypeId"] == "type1"
     assert inp["alternativeTimes"] == "Wed AM"
+
+
+# ---- read-only mode ----------------------------------------------------------
+
+
+def ro_client(fake, employee_id="emp1"):
+    return NectarVetClient(HOST, "id", "secret", "8z85zc", employee_id, read_only=True,
+                           transport=httpx.MockTransport(fake))
+
+
+async def test_read_only_still_looks_up_clients():
+    fake = FakeNectar()
+    found = await ro_client(fake).find_clients_by_phone("4105550142")
+    assert found and found[0].first_name == "Dana"
+    assert any("clientsByPhoneNum" in c["query"] for c in fake.calls)
+
+
+async def test_read_only_skips_call_note_and_logs_payload(caplog):
+    fake = FakeNectar()
+    now = datetime(2026, 12, 18, 15, 0, tzinfo=timezone.utc)
+    comm = Communication(client_id="u1", patient_ids=["p1"], caller_number="4105550142", started_at=now, ended_at=now,
+                         summary="Wellness exam requested.", outcome="appointment requested")
+    with caplog.at_level("WARNING", logger="vetagent.pims.nectarvet"):
+        rec = await ro_client(fake).log_communication(comm)
+    assert rec.startswith("readonly-")
+    assert not any("addCommunication" in c["query"] for c in fake.calls)
+    logged = [r.getMessage() for r in caplog.records if "skipped addCommunication" in r.getMessage()]
+    assert len(logged) == 1 and rec in logged[0]
+    assert '"clientId": "u1"' in logged[0] and "Wellness exam requested." in logged[0]
+
+
+async def test_read_only_skips_appointment_request_but_finds_slots(caplog):
+    from vetagent.pims.base import AppointmentRequest
+
+    fake = FakeNectarBooking([
+        {"startDatetime": "2026-12-22T14:00:00Z", "endDatetime": "2026-12-22T14:30:00Z", "employeeUid": "e1",
+         "employee": {"firstName": "Ana", "lastName": "Rivera"}},
+    ])
+    nv = ro_client(fake)
+    start = datetime(2026, 12, 21, tzinfo=timezone.utc)
+    slots = await nv.find_open_slots("type1", start, datetime(2026, 12, 31, tzinfo=timezone.utc), 30)
+    assert len(slots) == 1
+    with caplog.at_level("WARNING", logger="vetagent.pims.nectarvet"):
+        rid = await nv.create_appointment_request(AppointmentRequest(
+            client_id="u1", patient_id="p1", type_id="type1", type_name="Wellness", start=slots[0].start,
+            end=slots[0].end, provider_id="e1", chief_complaint="annual"))
+    assert rid.startswith("readonly-")
+    assert not any("addOnlineAppointment" in c["query"] for c in fake.calls)
+    logged = [r.getMessage() for r in caplog.records if "skipped addOnlineAppointment" in r.getMessage()]
+    assert len(logged) == 1 and '"status": "ONLINE_REQUESTED"' in logged[0]
+
+
+async def test_read_only_without_employee_warns_instead_of_failing(caplog):
+    now = datetime.now(timezone.utc)
+    comm = Communication(client_id="u1", caller_number="1", started_at=now, ended_at=now, summary="x")
+    with caplog.at_level("WARNING", logger="vetagent.pims.nectarvet"):
+        rec = await ro_client(FakeNectar(), employee_id="").log_communication(comm)
+    assert rec.startswith("readonly-")
+    assert any("employee_id is empty" in r.getMessage() for r in caplog.records)
+
+
+def test_read_only_setting_reaches_client():
+    from vetagent.config import Settings
+    from vetagent.pims import create_pims
+
+    s = Settings.model_validate({"pims": {"provider": "nectarvet", "nectarvet": {
+        "client_id": "i", "client_secret": "s", "clinic_code": "c", "read_only": True}}})
+    assert create_pims(s).read_only is True
+    assert Settings().pims.nectarvet.read_only is False

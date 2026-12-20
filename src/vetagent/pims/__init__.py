@@ -19,6 +19,7 @@ def create_pims(settings: Settings) -> PimsClient:
             employee_id=nv.employee_id,
             communication_type=nv.communication_type,
             location=nv.location,
+            read_only=nv.read_only,
         )
     from .mock import MockPims
 
