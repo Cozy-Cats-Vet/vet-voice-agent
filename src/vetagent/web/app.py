@@ -11,7 +11,7 @@ import contextlib
 import json
 import logging
 import math
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 from zoneinfo import ZoneInfo
@@ -109,6 +109,42 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
                                                           "staff_calls": calllog is not None, **context},
                                           status_code=status_code)
 
+    report_script = settings.resolve(settings.script)
+
+    async def reports_page(request: Request) -> Response:
+        from . import reports
+
+        p = request.query_params
+        today = datetime.now(tz).date()
+        day_to = _parse_day(p.get("to")) or today
+        day_from = _parse_day(p.get("from")) or day_to - timedelta(days=settings.reports.default_days - 1)
+        if day_from > day_to:
+            day_from, day_to = day_to, day_from
+        day_from = max(day_from, day_to - timedelta(days=366))  # keep the page a sensible size
+
+        def clinic_state_fn():
+            try:
+                from ..script import load_script
+
+                sc = load_script(report_script)
+            except Exception:
+                return None
+            return lambda at: "lunch" if sc.at_lunch(at) else ("open" if sc.is_open(at) else "closed")
+
+        def compute():
+            records = store.all()
+            rep_ = reports.build(records, day_from, day_to, settings.reports, clinic_state_fn())
+            if calllog is not None:
+                from .staffcalls import staff_calls
+
+                reports.add_staff(rep_, staff_calls(calllog, tz, records, day_from=day_from, day_to=day_to))
+            return rep_
+
+        rep_ = await asyncio.to_thread(compute)
+        return render(request, "reports.html", read_state.all(), rep=rep_, r=reports,
+                      day_from=day_from.isoformat(), day_to=day_to.isoformat(),
+                      per_day_svg=reports.calls_per_day_svg(rep_), per_hour_svg=reports.calls_by_hour_svg(rep_),
+                      all_days_svg=reports.all_calls_per_day_svg(rep_) if rep_.staff else "")
     live_file = settings.resolve(settings.live_status_file)
 
     async def live_page(request: Request) -> Response:
@@ -333,6 +369,7 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         Route("/calls/{name}/audio", audio),
         Route("/calls/{name}/messages/{index:int}/audio", message_audio),
         Route("/messages", inbox),
+        Route("/reports", reports_page),
         Route("/live", live_page),
         Route("/live.json", live_json),
         Route("/messages/mark", mark, methods=["POST"]),

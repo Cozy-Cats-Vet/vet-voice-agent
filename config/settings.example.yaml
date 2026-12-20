@@ -133,6 +133,17 @@ callpop:
   # lookup_timeout_s: 5              # give up on a PIMS lookup after this long (the pop itself never waits)
   # keep_recent: 10                  # calls kept in memory for a page opened later (a restart clears them)
 
+reports:
+  # The portal's Reports page estimates each call's AI cost from its token counts and length at these prices
+  # (US dollars, December 2026 list prices). Update them if prices change; any model not listed uses llm_default.
+  llm_default: {input: 2.0, output: 10.0, cache_read: 0.10, cache_write: 2.50}   # per million tokens
+  llm_prices:
+    claude-sonnet-5-5: {input: 2.0, output: 10.0, cache_read: 0.10, cache_write: 2.50}
+    claude-haiku-5-5: {input: 0.10, output: 0.50, cache_read: 0.01, cache_write: 0.125}
+  stt_per_min: 0.0061              # Deepgram Nova-3 streaming ($0.0048) + keyterm prompting ($0.0013)
+  tts_per_1k_chars: 0.030          # Deepgram Aura-2
+  default_days: 30                 # range shown when the page opens
+
 review:
   # After-call review of the agent's own calls (src/vetagent/review.py), run by `python -m vetagent web`. Free checks
   # in code (an emergency not transferred while open, a same-day problem left with nothing done, a message the agent

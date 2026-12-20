@@ -64,7 +64,7 @@ src/vetagent/script.py      script model + system-prompt rendering
 src/vetagent/pims/          PIMS interface, mock, NectarVet GraphQL client
 src/vetagent/speech/        Deepgram streaming STT and Aura TTS
 src/vetagent/simulate.py    type-as-the-caller simulator
-src/vetagent/web/           staff portal: calls, messages, script editor, call pop and staff-call pages
+src/vetagent/web/           staff portal: calls, messages, script editor, reports, call pop and staff-call pages
 src/vetagent/callpop/       call pop: AMI watcher and caller lookup for the portal's /callpop page
 src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -> Claude summary (docs/calllog.md)
 src/vetagent/consistency.py replays config/scenarios.yaml through Claude and scores the decisions
@@ -264,6 +264,38 @@ The agent writes this to `live_status_file` (default `logs/live_calls.json`, in 
 on every change and every 10 seconds. The top of the page says whether the agent is running and registered with the
 phone system: "Agent not running" when the file is more than 30 seconds old, and "Not connected to the phone system"
 when registration has dropped (also logged as a warning). Nothing the caller said is written to it.
+
+## Reports page
+
+**Reports** in the portal's top bar shows how the clinic's calls went over a date range (the last 30 days by
+default), from the records the portal already keeps.
+
+With staff-call transcription on (`calllog.enabled`, see [docs/calllog.md](docs/calllog.md)), the page opens with
+**All phone calls**:
+
+- **Headline numbers:** incoming calls, how many the AI agent handled alone, how many staff answered (and how many of
+  those the agent transferred), outgoing calls by staff, staff time on the phone (in and out), and staff calls
+  needing a follow-up.
+- **All calls per day,** stacked by who handled them: AI agent only, answered by staff, outgoing by staff. A call the
+  agent transferred that staff picked up counts once, as answered by staff. Desk-to-desk calls aren't counted.
+- **What staff calls were about,** from Claude's summary of each staff call (appointment booked, refill, results
+  given, message taken and so on), and how many had emergency words.
+
+Without it the page notes that staff calls will appear once transcription is on. Then, for the **AI agent**:
+
+- **Headline numbers:** calls, the share the agent handled alone, the share transferred, how many transfer tries
+  staff answered, emergency calls, average and total call length, and the estimated AI cost (in all and per minute).
+- **Agent calls per day,** stacked by outcome (handled by the agent, transferred, caller hung up).
+- **Busy hours:** calls by the hour they started, and how many came while the clinic was open, at lunch, or closed.
+- **Why people called** (by flow), **urgency**, **what was taken for staff** (messages, appointment requests,
+  times requested, calls ended early) and how many calls staff marked as handled wrong.
+- **Estimated cost:** Claude from each call's token counts, Deepgram from its length and the characters the agent
+  spoke, at the prices under `reports:` in `settings.yaml`. After-call reviews, staff-call transcription and the
+  phone line aren't included.
+
+Hovering a bar shows its numbers, and each chart has a table with the same numbers. The page reads every record each
+time, which is fine for the few thousand calls a month the clinic gets; records deleted by retention drop out of the
+reports too.
 
 ## Call records page
 
@@ -813,7 +845,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 496 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 501 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
     transfer again, what the desk sees and hears about the caller being transferred, the transfer/hang-up race.
@@ -843,8 +875,9 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
   - **Web page:** the inbox (ordering, read/unread, filters, audio, cross-site and oversized requests, unsafe
     redirects), the calls list, search, filters, paging, actions, recordings, escaping, unsafe file names, the host
     check, records from two calls in the same second, and the Script page (check vs save, invalid YAML, repeated
-    keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save), and the
-    Live page (the agent's status file, stale or stopped agent, the feed, ringback tone, an emergency shown at once).
+    keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save), the
+    Live page (the agent's status file, stale or stopped agent, the feed, ringback tone, an emergency shown at once),
+    and the Reports page (counts, transfer answer rate, open/lunch/closed, cost estimate, charts, staff and outgoing calls, bad dates).
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, the cancel-or-reschedule flow going to a person, and the
     consistency runner (scoring, pinned clock, includes/excludes rules, tags, a scripted line ending a voice message, the scenario bank's size and its red
     flags matching the phrase list).
