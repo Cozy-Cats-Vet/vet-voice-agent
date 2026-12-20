@@ -83,7 +83,9 @@ pims:
 script: "config/script.yaml"
 call_log_dir: "logs/calls"         # JSON transcript + summary per call
 keep_call_records_days: 0           # delete call records and recordings older than this (0 = keep forever).
-                                    # CLINIC: pick a period that fits your records policy.
+                                    # Covers agent call records, recordings and voice messages, inbox read marks,
+                                    # and staff-call transcripts and summaries (not the NAS recordings). Checked after
+                                    # each call and hourly by the portal. CLINIC: pick a period that fits your records policy.
 
 web:
   # Call-records page: python -m vetagent web

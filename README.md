@@ -320,7 +320,7 @@ summarized by Claude, and shows up in the portal's Calls list. It runs inside th
 
 Privacy: audio goes to Deepgram with `mip_opt_out=true` (not used for training) and `redact=pci` (card numbers
 masked); only the transcript text goes to Claude. `keep_call_records_days` also clears staff-call transcripts and
-summaries, and recordings already older than that are never sent.
+summaries (overwritten on disk), and recordings already older than that are never sent. See [Record retention](#record-retention).
 
 ### Importing the old call-log transcripts
 
@@ -608,6 +608,7 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
   is not proof of identity.
 - **Files:** the agent runs with umask 077, so call records, recordings and the inbox database are readable only by
   its own user. Set `keep_call_records_days` to delete records and recordings after that many days (0 keeps them).
+  See [Record retention](#record-retention).
   `config/settings.yaml` and `.env` are git-ignored.
 - **Logs:** what callers say and key in is logged only with `-v` (debug). Normal logs carry call events and numbers;
   the full transcript lives in the call record. Google Chat webhook URLs are never logged. Exception: with
@@ -625,6 +626,23 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
   names) and written under `logs/`, never into the repository; a person checks each one before it becomes a test.
 - **After-call review** (`review`, off by default): with `use_claude` on, each agent call's transcript and actions
   (as in the call record) go to Claude for a grade. No audio and no records data beyond what the call record holds.
+
+### Record retention
+
+`keep_call_records_days` (default 0, keep forever) is the one setting for how long anything about a call is kept.
+Once a call is older than that:
+
+- **Agent calls:** the record (`.json`), its recording beside it (`.wav`, `.mp3` or `.ogg`), every voice message
+  (`_msg<N>.wav`) and any half-written `.json.tmp` are deleted together. A call's age comes from the start time in its
+  file name, so a record staff corrected or reviewed later still goes on time, with its audio.
+- **Inbox:** read marks for messages of deleted calls are removed from `web.inbox_db`.
+- **Staff calls:** transcripts and summaries are cleared from the call-log database (the job row stays, marked
+  skipped, so the recording isn't sent to Deepgram again). Recordings on the NAS belong to the UCM and are never
+  touched. The database overwrites deleted text on disk (`secure_delete`), so it can't be read back from free space.
+
+The agent checks after each call (at most hourly), and the portal checks when it starts and then every hour, so
+records go on time through quiet weekends and holidays too. Not covered: the application logs (`docker compose logs`),
+which carry call events and phone numbers and follow Docker's own log rotation, and copies anyone downloaded.
 
 ## Booking (requests wait for staff approval)
 
@@ -742,7 +760,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 481 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 486 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
@@ -761,7 +779,8 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
     spoken prompt, read-back, too-short prompt, barge-in), callback read-back (including Claude's own read-back,
     required fields, and a repeated refusal).
   - **Records and privacy:** lookups (phone, or last name with cat's name; a name alone refused; shared numbers name
-    nobody), hidden record fields, new-client wording, the cats-only rules, record retention.
+    nobody), hidden record fields, new-client wording, the cats-only rules, record retention (every file of an old call by its
+    start time, inbox read marks, the portal's hourly check, overwriting deleted staff-call text).
   - **Booking:** every safeguard, nearest times when nothing matches, a repeated search, a third search in one turn, and the NectarVet slot and request calls.
   - **Messages:** words and recording attached, ending by phrase, #, pause or silence, hang-ups, emergency words during
     a message, unfinished calls, mailboxes.

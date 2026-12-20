@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -370,3 +372,16 @@ def test_mark_refuses_oversized_body_before_reading(client):
     r = client.post("/messages/mark", content=b"id=x", headers={"content-length": "999999",
                     "content-type": "application/x-www-form-urlencoded"})
     assert r.status_code == 413
+
+
+def test_portal_removes_old_call_records_on_start(web_settings, folder):
+    web_settings.keep_call_records_days = 30
+    folder.mkdir(parents=True, exist_ok=True)
+    old = (datetime.now(timezone.utc) - timedelta(days=40)).strftime("%Y%m%dT%H%M%S") + "_4105550142_ab12cd"
+    for ext in (".json", ".mp3", "_msg1.wav"):
+        (folder / f"{old}{ext}").write_text("{}")
+    with TestClient(create_app(web_settings, TZ)):
+        deadline = time.monotonic() + 5
+        while any(folder.glob(f"{old}*")) and time.monotonic() < deadline:
+            time.sleep(0.05)
+    assert not any(folder.glob(f"{old}*"))

@@ -915,7 +915,8 @@ class CallSession:
         except Exception:
             log.exception("could not send alerts")
         try:
-            prune_now_and_then(Path(log_dir), self.settings.keep_call_records_days)
+            prune_now_and_then(Path(log_dir), self.settings.keep_call_records_days,
+                               inbox_db=self.settings.resolve(self.settings.web.inbox_db))
         except Exception:
             log.exception("could not remove old call records")
 

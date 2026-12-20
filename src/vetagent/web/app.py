@@ -384,9 +384,22 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         reviewer = ReviewWorker(settings.resolve(settings.call_log_dir), lambda: _load_script(review_script),
                                 review_client, rv.model, rv.effort, rv.interval_s)
 
+    async def retention_loop():
+        # The agent prunes after each call; this covers quiet stretches (weekends, holidays) and a portal running alone.
+        from ..retention import prune
+
+        while True:
+            try:
+                await asyncio.to_thread(prune, settings.resolve(settings.call_log_dir),
+                                        settings.keep_call_records_days, None, settings.resolve(web.inbox_db))
+            except Exception:
+                logging.getLogger("vetagent.web").exception("could not remove old call records")
+            await asyncio.sleep(3600)
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
         ami_task = None
+        retention_task = (asyncio.create_task(retention_loop()) if settings.keep_call_records_days > 0 else None)
         if reviewer is not None:
             reviewer.start()
         if callpop:
@@ -398,6 +411,10 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         try:
             yield
         finally:
+            if retention_task:
+                retention_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await retention_task
             if ami_task:
                 ami_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
