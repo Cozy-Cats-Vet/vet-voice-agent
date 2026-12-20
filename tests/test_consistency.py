@@ -111,6 +111,28 @@ async def test_voice_message_scenario_runs(settings, script):
         '["record_voice_message", "take_message!", "take_message", "end_call"]')
 
 
+
+async def test_scripted_line_ends_a_voice_message_like_a_pause(settings, script):
+    # Live run, Dec 2026 (msg_withheld_number): with no pause between scripted lines, every later line went into
+    # one voice message and the agent never got to ask for the callback number.
+    def flow():
+        return [
+            message(tool_block("record_voice_message", {"about": "cat food"}, id="tu_v")),
+            message(text_block("Thanks, Sam. What's the best number to reach you?")),
+            message(text_block("Got it.")),
+        ]
+
+    sc = Scenario(id="vm", at="2026-12-17T10:00", caller="", turns=[
+        "I'd like to leave a message for the front desk.",
+        "My name is Sam Lee. I ordered a bag of the urinary diet for my cat Toby.",
+        "It's 301-555-0177.",
+    ])
+    _, raw = await check([sc], settings, runs=1, script_loader=lambda: script.model_copy(deep=True),
+                         llm_factory=lambda: FakeClaude(flow()))
+    said = [t for who, t in raw["vm"][0]["transcript"] if who == "agent"]
+    assert "What's the best number" in " ".join(said)  # the agent got a turn after the voice message
+    assert said[-1] == "Got it."  # and the number was said to the agent, not added to the voice message
+
 # ---- the scenario test bank (config/scenarios.yaml) ---------------------------------------------------------------
 
 def test_bank_size_and_tags():

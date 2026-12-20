@@ -49,8 +49,10 @@ class ClefSettings(BaseModel):
     api_base: str = "https://api.cloudflare.com/client/v4"
     threshold: float = 0.7  # p(emergency) at or above this counts as an emergency
     use_urgency_choice: bool = True  # also count it when Clef's urgency choice is "emergency"
-    # When Clef's own urgency choice is same_day or routine, p must reach this instead (None: no such rule).
+    # When Clef's own urgency choice is same_day, p must reach this instead (None: no such rule).
     threshold_when_urgency_disagrees: float | None = 0.95
+    # When it says routine, p must reach this (None: use threshold_when_urgency_disagrees).
+    threshold_when_urgency_routine: float | None = 0.99
     hold_reply_ms: int = 600  # hold Claude's first spoken sentence this long for the check
     timeout_s: float = 3.0  # give up on a check after this; the phrase list and Claude still apply
     context_lines: int = 6  # transcript lines sent (the current caller line and the ones before it)

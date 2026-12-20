@@ -197,6 +197,11 @@ async def run_once(
                     await session.caller_identified(caller_id_from_number(number, min_digits, "p-asserted-identity"))
                 else:
                     await stt.on_utterance(turn)
+                    if session._dictating:
+                        # A scripted line is a whole utterance, after which the caller waits for an answer. A real
+                        # caller's pause would end the voice message (end_silence_s); the runner doesn't wait that
+                        # long, so it ends it here. Without this, every later line went into one voice message.
+                        session._end_voice_message("caller paused")
             await asyncio.wait_for(session.wait_idle(), turn_timeout_s)
         except Exception as exc:  # a run that breaks is reported, not fatal
             log.exception("scenario %s failed", scenario.id)

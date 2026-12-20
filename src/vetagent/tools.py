@@ -310,7 +310,8 @@ def booking_tool_definitions(script: Script) -> list[dict]:
 
 
 TERMINAL_TOOLS = {"transfer_to_staff", "end_call"}
-PAUSE_TOOLS = {"record_voice_message"}  # the model's turn ends; the session takes over until the caller finishes
+PAUSE_TOOLS = {"record_voice_message"}
+MAX_SEARCHES_PER_TURN = 2  # find_slots calls between two caller lines; more get the last answer back  # the model's turn ends; the session takes over until the caller finishes
 
 
 class ToolRefused(Exception):
@@ -328,6 +329,8 @@ class ToolExecutor:
         self.script = script
         self._refusals: dict[tuple[str, str], int] = {}
         self._last_search = ""
+        self._search_turn = -1  # caller-line count at the last find_slots call
+        self._turn_searches = 0  # find_slots calls since the caller last spoke
 
     async def run(self, name: str, args: dict[str, Any]) -> tuple[str, bool]:
         """Run a tool. Returns (result text, is_error)."""
@@ -564,6 +567,20 @@ class ToolExecutor:
     async def _t_find_slots(self, args: dict) -> str:
         btype, patient = self._guard(args["visit_type"], args["patient_id"], args.get("urgency", "routine"))
         key = json.dumps(args, sort_keys=True, default=str)
+        # Searches since the caller last spoke. A live run (lump, "any afternoon next week") still searched 8-11
+        # times in a row with slightly different filters, so a third search in one turn gets no new search.
+        turn = sum(1 for who, _ in self.state.transcript if who == "caller")
+        self._turn_searches = self._turn_searches + 1 if self._search_turn == turn else 1
+        self._search_turn = turn
+        if self._turn_searches > MAX_SEARCHES_PER_TURN:
+            if self.state.offered_slots:
+                times = "; ".join(f"{sid}: {spoken_time(o['slot'].start.astimezone(self.script.now().tzinfo))}"
+                                  for sid, o in self.state.offered_slots.items())
+                return (f"Not searched: you already searched {MAX_SEARCHES_PER_TURN} times without talking to the "
+                        f"caller. The latest times were {times}. Offer these to the caller now.")
+            raise BookingRefused(f"Not searched: you already searched {MAX_SEARCHES_PER_TURN} times without talking "
+                                 "to the caller. Ask the caller which days and times suit them, or use "
+                                 "request_appointment so staff call back with options.")
         if key == self._last_search and self.state.offered_slots:
             times = "; ".join(f"{sid}: {spoken_time(o['slot'].start.astimezone(self.script.now().tzinfo))}"
                               for sid, o in self.state.offered_slots.items())

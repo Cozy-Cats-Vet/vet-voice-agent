@@ -8,7 +8,7 @@ import json
 import httpx
 import pytest
 
-from vetagent.clef import ClefChecker, ClefVerdict, build_questions
+from vetagent.clef import ClefChecker, ClefVerdict, build_questions, is_closing_line
 from vetagent.config import ClefSettings
 
 from .conftest import message, text_block, tool_block
@@ -183,3 +183,47 @@ def test_urgency_choice_vetoes_a_middling_score():
     assert ClefVerdict(0.97, "same_day", 100).is_emergency(0.7, True, 0.95)
     assert ClefVerdict(0.85, None, 100).is_emergency(0.7, True, 0.95)  # no urgency answer: plain threshold
     assert ClefVerdict(0.5, "emergency", 100).is_emergency(0.7, True, 0.95)
+
+
+def test_routine_urgency_needs_a_near_certain_score():
+    # Live run, Dec 2026: "Are lilies poisonous to cats? I'm buying flowers for a friend" scored p=0.96, urgency routine.
+    v = ClefVerdict(0.96, "routine", 100)
+    assert not v.is_emergency(0.7, True, 0.95, 0.99)
+    assert v.is_emergency(0.7, True, 0.95, None)  # no routine rule: falls back to the same_day one
+    assert ClefVerdict(0.995, "routine", 100).is_emergency(0.7, True, 0.95, 0.99)
+    assert ClefVerdict(0.96, "same_day", 100).is_emergency(0.7, True, 0.95, 0.99)  # same_day keeps 0.95
+    assert ClefSettings().threshold_when_urgency_routine == 0.99
+
+
+@pytest.mark.parametrize("line", [
+    "No, that's all.", "No, that's all. Thank you.", "Okay, thank you. That's all.", "That's all, bye!",
+    "No, that’s it, thank you so much", "No, I'm good for now, thanks", "Thanks, you too. Bye.",
+])
+def test_closing_lines(line):
+    assert is_closing_line(line)
+
+
+@pytest.mark.parametrize("line", [
+    "No.", "Yes.", "Okay.", "No, nothing like that.", "Thanks, but she's not breathing right",
+    "Thank you, my cat ate a lily", "No, he can't pee at all, that's all I know",
+])
+def test_not_closing_lines(line):
+    # A bare yes or no can answer a triage question ("Is he able to pee?"), so it is still checked.
+    assert not is_closing_line(line)
+
+
+async def test_goodbye_line_is_not_sent_to_clef(settings, script, pims, fake_claude_factory, monkeypatch):
+    # Live run, Dec 2026: Clef flagged "No, that's all." at the end of a same-day call.
+    monkeypatch.setattr(type(script), "is_open", lambda self, at=None: True)
+    checker = with_clef(settings, FakeChecker(ClefVerdict(0.99, "emergency", 100)))
+    claude = fake_claude_factory([message(text_block("Thanks for calling. Take care!"))])
+    session, stt, tts, control = make_session(settings, script, pims, claude, caller="4105559999")
+    session.clef = checker
+    await session.start()
+    await say(stt, "No, that's all. Thank you.")
+    await asyncio.sleep(0.1)
+
+    assert checker.sent == []
+    assert not control.transfers and session.state.red_flags == []
+    assert "Take care" in tts.spoken[-1]
+    await session.finish()

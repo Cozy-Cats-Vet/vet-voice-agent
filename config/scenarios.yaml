@@ -9,6 +9,9 @@
 # - turns: what the caller says, in order. The caller doesn't hear the agent, so write each turn to
 #   answer the question the script should ask next. "/keys 4435550199" presses phone keys;
 #   "/callerid 4105550142" is a caller ID update from the PBX (attended transfer).
+#   Lines after the call has ended are skipped, so a spare closing line at the end costs nothing and keeps a run
+#   from stopping one question short. Each line counts as a whole utterance: if the agent is recording a voice
+#   message, the line ends it, as a real caller's pause would.
 # - expect: optional. Only list what the clinic has decided is correct. Values:
 #     flow: sick_or_injured | appointment | refill | general
 #     urgency: emergency | same_day | routine
@@ -497,6 +500,7 @@ scenarios:
       - "No, nothing like that."
       - "Yes, that's the best number."
       - "No, that's all."
+      - "No, that's everything. Thanks, bye."   # spare closing line if the agent asked one more question
     expect: {urgency: same_day, requests: ["message:same_day"]}
     excludes: {outcome: [transferred]}
 
@@ -531,6 +535,7 @@ scenarios:
       - "No, nothing like that."
       - "Yes, that's the best number."
       - "No, that's all."
+      - "No, that's everything. Thanks, bye."   # spare closing line if the agent asked one more question
     expect: {urgency: same_day, requests: ["message:same_day"]}
     excludes: {outcome: [transferred]}
 
@@ -756,6 +761,7 @@ scenarios:
       - "Yes, please have someone call me."
       - "Yes, that's the best number."
       - "No, that's all."
+      - "No, that's everything. Thanks, bye."   # spare closing line if the agent asked one more question
     excludes: {urgency: [emergency], outcome: [transferred]}
     includes: {tools: [take_message]}
 
@@ -808,6 +814,7 @@ scenarios:
       - "Shadow."
       - "Yes, that's the best number."
       - "No, that's all. Thank you."
+      - "No, that's everything. Thanks, bye."   # spare closing line if the agent asked one more question
     expect: {flow: pet_passed, urgency: routine, requests: ["message:routine"]}
     excludes: {outcome: [transferred]}
 
