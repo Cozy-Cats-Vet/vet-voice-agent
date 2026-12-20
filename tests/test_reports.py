@@ -74,7 +74,42 @@ def test_reports_page(settings, tmp_path):
     client = TestClient(create_app(settings, TZ))
     page = client.get("/reports?from=2026-12-14&to=2026-12-20")
     assert page.status_code == 200
-    assert 'href="/reports"' in page.text and "Calls per day" in page.text and "<svg" in page.text
+    assert 'href="/reports"' in page.text and "Agent calls per day" in page.text and "<svg" in page.text
     assert "of transfer tries answered (1 of 2)" in page.text and "Sick or injured" in page.text
     assert "script-src 'none'" in page.headers["content-security-policy"]
     assert client.get("/reports?from=junk&to=2026-12-20").status_code == 200  # bad dates fall back
+    assert "All phone calls" not in page.text and "staff-call transcription is on" in page.text
+
+
+def staff(when: datetime, direction: str, secs: float, data=None, agent_call=None):
+    from vetagent.web.staffcalls import StaffCall
+
+    leg = {"call_started_at": when.astimezone(ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ"), "first_seen_at": "",
+           "duration_seconds": secs, "call_direction": direction, "extension": "101", "state": "done",
+           "remote_number": None if direction == "internal_transfer" else "+14105550142"}
+    return StaffCall(f"k{when:%d%H%M}", [leg], data, TZ, agent_call=agent_call)
+
+
+def test_staff_and_outgoing_calls(tmp_path):
+    sample(tmp_path)
+    recs = CallStore(tmp_path, TZ).all()
+    transferred = next(r for r in recs if r.outcome_kind == "transferred")
+    rep = reports.build(recs, date(2026, 12, 14), date(2026, 12, 20), ReportSettings())
+    calls = [staff(datetime(2026, 12, 14, 12, 31, tzinfo=TZ), "inbound", 120, {"outcome": "refill"}, transferred),
+             staff(datetime(2026, 12, 15, 10, 0, tzinfo=TZ), "inbound", 60,
+                   {"outcome": "appointment_booked", "follow_up_needed": True, "red_flags": ["seizure"]}),
+             staff(datetime(2026, 12, 15, 14, 0, tzinfo=TZ), "outbound", 180, {"outcome": "results_given"}),
+             staff(datetime(2026, 12, 16, 9, 0, tzinfo=TZ), "outbound", 30),  # not summarized yet
+             staff(datetime(2026, 12, 16, 9, 30, tzinfo=TZ), "internal_transfer", 30),  # desk to desk: left out
+             staff(datetime(2026, 11, 2, 9, 0, tzinfo=TZ), "inbound", 30)]  # outside the range
+    st = reports.add_staff(rep, calls).staff
+    assert (st.answered, st.outbound, st.from_agent, st.calls) == (2, 2, 1, 4)
+    assert (st.answered_minutes, st.outbound_minutes) == (3.0, 3.5)
+    assert st.incoming(rep.calls) == 4 and st.agent_only(rep.calls) == 2  # the transfer counts once, as staff
+    assert (st.follow_ups, st.emergency_words) == (1, 1)
+    assert st.outcomes == {"refill": 1, "appointment_booked": 1, "results_given": 1, "": 1}
+    assert reports.staff_outcome_name("") == "Not summarized yet"
+    assert st.per_day[date(2026, 12, 14)] == {"agent": 1, "staff": 1}
+    assert st.per_day[date(2026, 12, 15)] == {"agent": 1, "staff": 1, "outbound": 1}
+    svg = reports.all_calls_per_day_svg(rep)
+    assert "Mon Dec 14: 2 calls\nAI agent only: 1\nAnswered by staff: 1" in svg and "Outgoing by staff: 1" in svg

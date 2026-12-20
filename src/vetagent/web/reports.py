@@ -1,6 +1,8 @@
-"""Reports page: how the agent's calls went over a date range, from the call records it already keeps.
+"""Reports page: how the clinic's calls went over a date range.
 
-Everything is computed from the JSON call records (no extra database), so it covers whatever retention keeps.
+The agent's calls come from its JSON call records. When staff-call transcription is on (settings `calllog:`),
+calls answered by staff and outgoing calls by staff come from its recordings database too, so the page also
+shows every phone call the clinic had. Nothing extra is stored: it covers whatever retention keeps.
 Charts are drawn here as inline SVG: the portal runs no script on this page, so hover details use SVG <title>
 tooltips, and every chart has the same numbers in a table below it.
 """
@@ -24,8 +26,44 @@ OUTCOMES = [("completed", "Handled by the agent", "#257de0"),
 BAR = "#257de0"
 FLOW_NAMES = {"pet_passed": "Cat died / end of life", "sick_or_injured": "Sick or injured", "change_appointment":
               "Cancel or reschedule", "appointment": "Appointment", "refill": "Refill", "general": "General question"}
+# Who handled each call, for the all-calls chart. An agent call that was transferred and answered by staff counts
+# once, as a staff call. Same three palette slots as OUTCOMES, in the same order (the chart has its own legend).
+HANDLED_BY = [("agent", "AI agent only", "#257de0"),
+              ("staff", "Answered by staff", "#f47230"),
+              ("outbound", "Outgoing by staff", "#00b894")]
+STAFF_OUTCOMES = {
+    "appointment_booked": "Appointment booked", "appointment_changed": "Appointment changed", "refill": "Refill",
+    "medical_advice": "Medical advice", "results_given": "Results given", "billing": "Billing",
+    "message_taken": "Message taken", "transferred": "Transferred", "information_only": "Information only",
+    "no_conversation": "No conversation", "other": "Other", "": "Not summarized yet"}
 REQUEST_NAMES = {"message": "Messages", "appointment": "Appointment requests", "booking": "Times requested",
                  "unfinished": "Calls ended early (saved)"}
+
+
+@dataclass
+class StaffReport:
+    """Calls answered or made by staff, from the staff-call recordings, plus how all calls split between the
+    agent and staff."""
+
+    answered: int = 0
+    outbound: int = 0
+    answered_minutes: float = 0.0
+    outbound_minutes: float = 0.0
+    from_agent: int = 0  # answered calls that the agent transferred
+    follow_ups: int = 0
+    emergency_words: int = 0
+    outcomes: Counter = field(default_factory=Counter)  # summary outcome of every staff call, both directions
+    per_day: dict[date, Counter] = field(default_factory=dict)  # keys from HANDLED_BY
+
+    @property
+    def calls(self) -> int:
+        return self.answered + self.outbound
+
+    def incoming(self, agent_calls: int) -> int:
+        return agent_calls - self.from_agent + self.answered
+
+    def agent_only(self, agent_calls: int) -> int:
+        return agent_calls - self.from_agent
 
 
 @dataclass
@@ -47,6 +85,7 @@ class Report:
     cost_llm: float = 0.0
     cost_speech: float = 0.0
     corrections: int = 0
+    staff: StaffReport | None = None  # None when staff-call transcription is off
 
     @property
     def avg_minutes(self) -> float:
@@ -126,6 +165,42 @@ def build(records: list[CallRecord], day_from: date, day_to: date, prices: Repor
     return rep
 
 
+def _staff_minutes(call) -> float:
+    return sum(leg["duration_seconds"] or 0 for leg in call.legs) / 60
+
+
+def add_staff(rep: Report, staff_calls: list) -> Report:
+    """Add staff calls (web.staffcalls.StaffCall) to a report from build(). Calls without a caller number on
+    any leg are internal (desk to desk) and left out."""
+    st = StaffReport(per_day={d: Counter(agent=sum(c.values())) for d, c in rep.per_day.items()})
+    for call in staff_calls:
+        started = call.started
+        if not rep.day_from <= started.date() <= rep.day_to or call.direction not in ("inbound", "outbound"):
+            continue
+        data = call.data or {}
+        if call.direction == "outbound":
+            st.outbound += 1
+            st.outbound_minutes += _staff_minutes(call)
+            st.per_day[started.date()]["outbound"] += 1
+        else:
+            st.answered += 1
+            st.answered_minutes += _staff_minutes(call)
+            st.per_day[started.date()]["staff"] += 1
+            agent = call.agent_call
+            if agent is not None and rep.day_from <= agent.started.date() <= rep.day_to:
+                st.from_agent += 1  # counted once, as a staff call
+                st.per_day[agent.started.date()]["agent"] -= 1
+        st.outcomes[data.get("outcome", "") if call.data else ""] += 1
+        st.follow_ups += bool(data.get("follow_up_needed"))
+        st.emergency_words += bool(data.get("red_flags"))
+    rep.staff = st
+    return rep
+
+
+def staff_outcome_name(key: str) -> str:
+    return STAFF_OUTCOMES.get(key, key.replace("_", " ").capitalize())
+
+
 # ---- charts -------------------------------------------------------------------------------------------------------
 
 W, H, PAD_L, PAD_B, PAD_T = 760, 200, 34, 22, 8
@@ -155,21 +230,22 @@ def _bar_path(x: float, y: float, w: float, h: float, round_top: bool) -> str:
             f"Q{x + w:.1f},{y:.1f} {x + w:.1f},{y + r:.1f} V{y + h:.1f} Z")
 
 
-def calls_per_day_svg(rep: Report) -> str:
-    days = list(rep.per_day)
-    top = _nice_max(max((sum(c.values()) for c in rep.per_day.values()), default=0))
+def _stacked_days_svg(per_day: dict[date, Counter], series: list[tuple[str, str, str]], label: str) -> str:
+    days = list(per_day)
+    top = _nice_max(max((sum(per_day[d].get(k, 0) for k, _, _ in series) for d in days), default=0))
     plot_w, plot_h = W - PAD_L, H - PAD_B - PAD_T
     slot = plot_w / max(1, len(days))
     bw = max(2.0, min(28.0, slot * 0.7))
-    parts = [f'<svg viewBox="0 0 {W} {H}" class="chart" role="img" aria-label="Calls per day by outcome">', _grid(top)]
+    parts = [f'<svg viewBox="0 0 {W} {H}" class="chart" role="img" aria-label="{escape(label)}">', _grid(top)]
     label_every = max(1, round(len(days) / 10))
     for i, d in enumerate(days):
-        c = rep.per_day[d]
+        c = per_day[d]
         x = PAD_L + i * slot + (slot - bw) / 2
         y = PAD_T + plot_h
-        stack = [(k, n, label, color) for k, label, color in OUTCOMES if (n := c.get(k, 0))]
-        tip = escape(f"{d:%a %b} {d.day}: {sum(c.values())} calls" + "".join(f"\n{label}: {n}" for _, n, label, _ in stack))
-        for j, (k, n, label, color) in enumerate(stack):
+        stack = [(k, n, name, color) for k, name, color in series if (n := c.get(k, 0)) > 0]
+        total = sum(n for _, n, _, _ in stack)
+        tip = escape(f"{d:%a %b} {d.day}: {total} calls" + "".join(f"\n{name}: {n}" for _, n, name, _ in stack))
+        for j, (k, n, name, color) in enumerate(stack):
             h = plot_h * n / top
             y -= h
             seg_h = max(0.0, h - (2 if j < len(stack) - 1 else 0))  # 2px gap between stacked segments
@@ -182,6 +258,14 @@ def calls_per_day_svg(rep: Report) -> str:
                          f"{d.month}/{d.day}</text>")
     parts.append("</svg>")
     return "".join(parts)
+
+
+def calls_per_day_svg(rep: Report) -> str:
+    return _stacked_days_svg(rep.per_day, OUTCOMES, "Agent calls per day by outcome")
+
+
+def all_calls_per_day_svg(rep: Report) -> str:
+    return _stacked_days_svg(rep.staff.per_day if rep.staff else {}, HANDLED_BY, "All calls per day by who handled them")
 
 
 def calls_by_hour_svg(rep: Report) -> str:

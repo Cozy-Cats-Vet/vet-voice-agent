@@ -226,12 +226,25 @@ Have the medical director review the triage lists and red flags before go-live.
 
 ## Reports page
 
-**Reports** in the portal's top bar shows how the agent's calls went over a date range (the last 30 days by
-default), from the call records it already keeps:
+**Reports** in the portal's top bar shows how the clinic's calls went over a date range (the last 30 days by
+default), from the records the portal already keeps.
+
+With staff-call transcription on (`calllog.enabled`, see [docs/calllog.md](docs/calllog.md)), the page opens with
+**All phone calls**:
+
+- **Headline numbers:** incoming calls, how many the AI agent handled alone, how many staff answered (and how many of
+  those the agent transferred), outgoing calls by staff, staff time on the phone (in and out), and staff calls
+  needing a follow-up.
+- **All calls per day,** stacked by who handled them: AI agent only, answered by staff, outgoing by staff. A call the
+  agent transferred that staff picked up counts once, as answered by staff. Desk-to-desk calls aren't counted.
+- **What staff calls were about,** from Claude's summary of each staff call (appointment booked, refill, results
+  given, message taken and so on), and how many had emergency words.
+
+Without it the page notes that staff calls will appear once transcription is on. Then, for the **AI agent**:
 
 - **Headline numbers:** calls, the share the agent handled alone, the share transferred, how many transfer tries
   staff answered, emergency calls, average and total call length, and the estimated AI cost (in all and per minute).
-- **Calls per day,** stacked by outcome (handled by the agent, transferred, caller hung up).
+- **Agent calls per day,** stacked by outcome (handled by the agent, transferred, caller hung up).
 - **Busy hours:** calls by the hour they started, and how many came while the clinic was open, at lunch, or closed.
 - **Why people called** (by flow), **urgency**, **what was taken for staff** (messages, appointment requests,
   times requested, calls ended early) and how many calls staff marked as handled wrong.
@@ -239,9 +252,9 @@ default), from the call records it already keeps:
   spoke, at the prices under `reports:` in `settings.yaml`. After-call reviews, staff-call transcription and the
   phone line aren't included.
 
-Hovering a bar shows its numbers, and each chart has a table with the same numbers. Staff-answered calls (the
-staff-calls feature) aren't counted. The page reads every record each time, which is fine for the few thousand calls a
-month the clinic gets; records deleted by retention drop out of the reports too.
+Hovering a bar shows its numbers, and each chart has a table with the same numbers. The page reads every record each
+time, which is fine for the few thousand calls a month the clinic gets; records deleted by retention drop out of the
+reports too.
 
 ## Call records page
 
@@ -761,7 +774,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 484 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 486 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer

@@ -132,12 +132,19 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
             return lambda at: "lunch" if sc.at_lunch(at) else ("open" if sc.is_open(at) else "closed")
 
         def compute():
-            return reports.build(store.all(), day_from, day_to, settings.reports, clinic_state_fn())
+            records = store.all()
+            rep_ = reports.build(records, day_from, day_to, settings.reports, clinic_state_fn())
+            if calllog is not None:
+                from .staffcalls import staff_calls
+
+                reports.add_staff(rep_, staff_calls(calllog, tz, records, day_from=day_from, day_to=day_to))
+            return rep_
 
         rep_ = await asyncio.to_thread(compute)
         return render(request, "reports.html", read_state.all(), rep=rep_, r=reports,
                       day_from=day_from.isoformat(), day_to=day_to.isoformat(),
-                      per_day_svg=reports.calls_per_day_svg(rep_), per_hour_svg=reports.calls_by_hour_svg(rep_))
+                      per_day_svg=reports.calls_per_day_svg(rep_), per_hour_svg=reports.calls_by_hour_svg(rep_),
+                      all_days_svg=reports.all_calls_per_day_svg(rep_) if rep_.staff else "")
 
     async def index(request: Request) -> Response:
         p = request.query_params

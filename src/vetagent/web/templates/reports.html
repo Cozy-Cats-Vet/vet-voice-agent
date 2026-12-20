@@ -2,7 +2,7 @@
 {% block title %}Reports{% endblock %}
 {% block body %}
 <h1>Reports</h1>
-<p class="sub">How the agent's calls went, from its call records. Staff-answered calls aren't included.</p>
+<p class="sub">{% if rep.staff %}Every phone call: the AI agent's, calls answered by staff and outgoing calls by staff.{% else %}How the AI agent's calls went, from its call records. Calls answered or made by staff show here once staff-call transcription is on (<code>calllog:</code> in settings.yaml).{% endif %}</p>
 
 <form class="filters" method="get" action="/reports">
   <label>From <input type="date" name="from" value="{{ day_from }}"></label>
@@ -10,6 +10,40 @@
   <button type="submit">Show</button>
 </form>
 
+{% if rep.staff %}{% set st = rep.staff %}
+<h2 class="section">All phone calls</h2>
+<div class="kpis">
+  <div class="kpi"><span class="kpi-n">{{ st.incoming(rep.calls) }}</span><span class="kpi-l">incoming calls</span></div>
+  <div class="kpi"><span class="kpi-n">{{ st.agent_only(rep.calls) }}</span><span class="kpi-l">handled by the AI agent alone</span></div>
+  <div class="kpi"><span class="kpi-n">{{ st.answered }}</span><span class="kpi-l">answered by staff ({{ st.from_agent }} transferred by the agent)</span></div>
+  <div class="kpi"><span class="kpi-n">{{ st.outbound }}</span><span class="kpi-l">outgoing calls by staff</span></div>
+  <div class="kpi"><span class="kpi-n">{{ (st.answered_minutes + st.outbound_minutes) | round | int }} min</span>
+    <span class="kpi-l">staff on the phone ({{ st.answered_minutes | round | int }} in, {{ st.outbound_minutes | round | int }} out)</span></div>
+  <div class="kpi"><span class="kpi-n">{{ st.follow_ups }}</span><span class="kpi-l">staff calls needing a follow-up</span></div>
+</div>
+
+<section class="card">
+  <h2>All calls per day</h2>
+  <p class="sub">A call the agent transferred that staff picked up counts once, as answered by staff. Desk-to-desk calls aren't counted.</p>
+  <ul class="legend">{% for key, label, color in r.HANDLED_BY %}<li><span class="swatch o{{ loop.index }}"></span>{{ label }}</li>{% endfor %}</ul>
+  {{ all_days_svg | safe }}
+  <details><summary>Table</summary>
+    <table class="calls compact"><thead><tr><th>Day</th>{% for key, label, color in r.HANDLED_BY %}<th>{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for d, c in st.per_day.items() %}<tr><td>{{ d.strftime('%a %b') }} {{ d.day }}</td>{% for key, label, color in r.HANDLED_BY %}<td>{{ c[key] }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+  </details>
+</section>
+
+<div class="report-grid">
+<section class="card">
+  <h2>What staff calls were about</h2>
+  <table class="calls compact"><tbody>{% for key, n in st.outcomes.most_common() %}<tr><td>{{ r.staff_outcome_name(key) }}</td><td class="num">{{ n }}</td></tr>{% else %}<tr><td class="empty">No staff calls</td></tr>{% endfor %}
+  <tr><td>Emergency words heard</td><td class="num">{{ st.emergency_words }}</td></tr></tbody></table>
+  <p class="sub">From the AI summary of each staff call, incoming and outgoing.</p>
+</section>
+</div>
+
+<h2 class="section">AI agent</h2>
+{% endif %}
 <div class="kpis">
   <div class="kpi"><span class="kpi-n">{{ rep.calls }}</span><span class="kpi-l">calls</span></div>
   <div class="kpi"><span class="kpi-n">{{ rep.pct(rep.outcomes['completed']) }}</span><span class="kpi-l">handled by the agent alone</span></div>
@@ -23,7 +57,7 @@
 </div>
 
 <section class="card">
-  <h2>Calls per day</h2>
+  <h2>Agent calls per day</h2>
   <ul class="legend">{% for key, label, color in r.OUTCOMES %}<li><span class="swatch o{{ loop.index }}"></span>{{ label }}</li>{% endfor %}</ul>
   {{ per_day_svg | safe }}
   <details><summary>Table</summary>

@@ -461,6 +461,13 @@ async def test_outgoing_calls_are_labelled(settings, cfg, store, script, tmp_pat
     assert "Dana called" in client.get("/", params={"q": "4435550199"}).text
 
 
+async def test_reports_count_staff_and_outgoing_calls(portal):
+    client, job = portal
+    page = client.get("/reports").text
+    assert "All phone calls" in page and "All calls per day" in page
+    assert "answered by staff (1 transferred by the agent)" in page and "outgoing calls by staff" in page
+
+
 async def test_staff_call_page_audio_and_queue(portal, store):
     client, job = portal
     page = client.get(f"/staff/job-{job['id']}")

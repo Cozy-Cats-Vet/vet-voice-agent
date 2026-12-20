@@ -10,7 +10,7 @@ UCM ──writes .wav──▶ NAS share ──read-only mount──▶ portal (
                                                      ├─ transcribe: Deepgram /v1/listen (nova-3, batch)
 UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: legs of a transferred call share a Linkedid
                                                      ├─ summarize: Claude, JSON fields like the agent's calls
-                                                     └─ Calls list, /staff/<call>, /staff/pending
+                                                     └─ Calls list, Reports, /staff/<call>, /staff/pending
 ```
 
 ## What it does
@@ -37,6 +37,10 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
   handed the same caller over in the 15 minutes before, with a link to the agent's call. The outcome filter has
   "Staff calls (in and out)" and "Any AI agent call". Outgoing calls (a staff extension dialing out) are
   transcribed and summarized the same way; the number shown is the one dialed. Search covers transcripts, summaries and phone numbers.
+- **Reports.** The Reports page adds an "All phone calls" section: incoming calls split between the AI agent and
+  staff, outgoing calls by staff, staff time on the phone, follow-ups, a per-day chart by who handled each call and
+  the summary outcomes of staff calls. A call the agent transferred and staff answered counts once; recordings with
+  no outside number (desk to desk) are left out.
 - **Retention.** `keep_call_records_days` also clears staff-call transcripts and summaries, and recordings
   already older than that are never sent to Deepgram, even inside `backfill_months`. Recordings on the NAS
   belong to the UCM and are never changed or deleted.
