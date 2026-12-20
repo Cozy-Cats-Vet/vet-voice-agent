@@ -162,26 +162,43 @@ src/vetagent/drafts.py      scenario drafts, with personal details removed, from
 
 ## Setup
 
+### On the clinic server (Docker)
+
+The clinic server needs only Docker and the repository: the image installs the Python package and builds pjsua2 (the
+PJSIP bindings, which aren't on PyPI) itself, so there is no `pip install` here.
+
 ```bash
 cp .env.example .env                                 # ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, SIP_PASSWORD, NectarVet creds,
                                                      # AMI_SECRET and RECORDINGS_HOST_PATH (call pop, staff calls)
                                                      # CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN only if clef.enabled
 cp config/settings.example.yaml config/settings.yaml # PBX address, extension, transfer target
-pip install -e ".[dev,web]"
+docker compose up -d --build                         # both services; settings.yaml is read from ./config, never baked into the image
 ```
 
-On the clinic server, Docker Compose runs two services from the same image:
+Docker Compose runs two services from the same image:
 
 - `vetagent` runs the agent (`run`). Host networking for SIP and RTP; `config/` is mounted read-only.
 - `portal` runs the staff portal (`web`) on `web.host:web.port` (127.0.0.1:8080), behind the clinic's reverse proxy.
   It mounts `config/` read-write (the Script page saves there), `logs/`, `data/` (the staff-call database) and the
   UCM's recordings share read-only from `RECORDINGS_HOST_PATH`.
 
+Other commands run in the same image, for example `docker compose run --rm portal check-script` or
+`docker compose run --rm vetagent sip-test` (the image's entry point is `python -m vetagent --settings
+config/settings.yaml`, so the [command](#commands) name follows).
+
+### On a development machine
+
+For editing the code or the script, running the tests and `simulate`, install the package locally (Python 3.11 or
+newer) with the same `.env` and `settings.yaml`:
+
 ```bash
-docker compose up -d --build            # both services; settings.yaml is read from ./config, never baked into the image
+pip install -e ".[dev,web]"
+pytest
+python -m vetagent simulate
 ```
 
-pjsua2, the PJSIP Python bindings, isn't on PyPI. The easiest route is Docker: `docker compose build` compiles it in `docker/Dockerfile`. To build it by hand, follow the steps in that file: configure, make, then `make` and `pip install .` in `pjsip-apps/src/swig/python`. Only the `run` and `sip-test` commands need it.
+Everything except `run` and `sip-test` works this way. Those two need pjsua2: use Docker, or build it by hand following
+`docker/Dockerfile` (configure, make, then `make` and `pip install .` in `pjsip-apps/src/swig/python`).
 
 ### PBX (Grandstream UCM or any SIP PBX)
 
@@ -308,12 +325,12 @@ straight away, and the PBX decides what happens if nobody answers.
 
 ## Staff portal
 
-`python -m vetagent web` serves the staff pages: **Messages**, **Calls**, **Live**, **Reports** and **Script** in the top bar, plus **Call pop** and the staff-call pages when those are on. Install it with `pip install -e '.[web]'`. The [Messages](#messages-voicemail-replacement) inbox is described with the rest of the message settings below.
+`python -m vetagent web` serves the staff pages: **Messages**, **Calls**, **Live**, **Reports** and **Script** in the top bar, plus **Call pop** and the staff-call pages when those are on. In Docker it is the `portal` service; locally it needs the `web` extra (`pip install -e '.[web]'`). The [Messages](#messages-voicemail-replacement) inbox is described with the rest of the message settings below.
 
 ### Call records page
 
 `python -m vetagent --settings config/settings.yaml web` serves the staff portal. Its Calls page lists the calls the
-agent has handled, read from the JSON logs in `call_log_dir`. Install it with `pip install -e '.[web]'`.
+agent has handled, read from the JSON logs in `call_log_dir`.
 
 With `calllog.enabled`, the same list also shows calls staff answered or made (chips "Answered by staff" or "Outgoing
 call by staff", plus "Transferred from AI agent" when the agent handed that caller over just before). Each has its own

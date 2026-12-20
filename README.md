@@ -68,13 +68,20 @@ call through the system, what each cloud service receives, setup and operations 
 
 ## Quick start
 
+On the clinic server (Docker builds everything, no Python install needed):
+
 ```bash
 cp .env.example .env                                 # API keys, SIP password, NectarVet credentials
 cp config/settings.example.yaml config/settings.yaml # phone system, extension, transfer target
+docker compose up -d --build                         # agent + portal
+```
+
+On a development machine, to change the code or script and run the tests:
+
+```bash
 pip install -e ".[dev,web]"
+pytest
 python -m vetagent simulate                          # talk to Ava by typing (no phone needed)
-pytest                                               # the test suite
-docker compose up -d --build                         # on the clinic server: agent + portal
 ```
 
 See [Setup](docs/technical.md#setup) and [Commands](docs/technical.md#commands) for the rest.
