@@ -205,9 +205,26 @@ flows:
       For routine, take an appointment request with their preferred times and say a team member will call
       back to confirm.
 
+  # Cancelling or moving a booked visit always goes to a person (the clinic's rule): a transfer while open,
+  # a message for a callback at lunch, after hours, on holidays, or if the transfer isn't answered.
+  - id: "change_appointment"
+    name: "Cancel or reschedule an appointment"
+    when: "The caller wants to cancel, reschedule, or otherwise change an appointment that is already booked."
+    questions:
+      - id: "patient"
+        ask: "Which cat is the appointment for?"
+        guidance: "Don't read out or confirm the appointment's date or time, even if the records show one. Let the caller say which appointment they mean."
+    completion: >
+      Don't cancel, move or book anything yourself, and don't offer new times: staff handle every change.
+      While the clinic is open (not during the lunch break), say the transfer sentence and call transfer_to_staff
+      with urgency routine. During the lunch break, while closed, or if the transfer didn't go through, take a
+      message to the front desk with the cat's name, which appointment the caller means (in their words), whether
+      they want to cancel or move it, and any days and times that would work instead, and say the team will call
+      them back.
+
   - id: "appointment"
     name: "Routine appointment"
-    when: "Wellness exam, vaccines, dental, recheck, surgery consult, or any visit that isn't for a new problem."
+    when: "Booking a new wellness exam, vaccines, dental, recheck, surgery consult, or any visit that isn't for a new problem."
     questions:
       - id: "patient"
         ask: "Which cat is the appointment for?"
