@@ -246,8 +246,9 @@ straight away, and the PBX decides what happens if nobody answers.
 
 ## Live page
 
-**Live** in the portal's top bar shows the calls the agent has right now: how long each has been connected, the
-caller's number, the client once identified, what is happening now (talking, ringing the front desk, recording a
+**Live** in the portal's top bar shows the calls the agent has right now: a same-day or emergency badge as soon as
+the agent decides the urgency or an emergency phrase or the Clef check fires (emergency rows are highlighted red), how
+long each has been connected, the caller's number, the client once identified, what is happening now (talking, ringing the front desk, recording a
 voice message) and for how long, and how many times the front desk was tried. It updates every few seconds.
 
 The agent writes this to `live_status_file` (default `logs/live_calls.json`, in the folder the portal already shares)
@@ -773,7 +774,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 486 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 487 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
     transfer again, the transfer/hang-up race.
@@ -803,7 +804,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
     redirects), the calls list, search, filters, paging, actions, recordings, escaping, unsafe file names, the host
     check, records from two calls in the same second, and the Script page (check vs save, invalid YAML, repeated
     keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save), and the
-    Live page (the agent's status file, stale or stopped agent, the feed, ringback tone).
+    Live page (the agent's status file, stale or stopped agent, the feed, ringback tone, an emergency shown at once).
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
     consistency runner (scoring, pinned clock, includes/excludes rules, tags, a scripted line ending a voice message, the scenario bank's size and its red
     flags matching the phrase list).

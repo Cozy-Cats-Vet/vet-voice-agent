@@ -326,10 +326,27 @@ async def test_unanswered_transfer_can_be_tried_again(settings, script, pims, fa
     await say(stt, "Can I talk to a real person")
     await asyncio.sleep(0.1)
     call = read_status(tmp_path / "live.json")["calls"][0]
-    assert call["status"] == "talking" and call["transfer_attempts"] == 1
+    assert call["status"] == "talking" and call["transfer_attempts"] == 1 and call["urgency"] == "routine"
     assert "try again" in tts.spoken[-1]
     await say(stt, "Please try again")
     await asyncio.sleep(0.1)
     assert control.transfers == ["sip:6000@pbx", "sip:6000@pbx"]
     assert session.outcome.startswith("transferred")
     assert [a["ok"] for a in session.state.actions if a["kind"] == "transfer"] == [False, True]
+
+
+async def test_live_page_shows_an_emergency_at_once(settings, script, pims, fake_claude_factory, monkeypatch, tmp_path):
+    from vetagent.live import LiveCalls, read_status
+
+    monkeypatch.setattr(type(script), "is_open", lambda self, at=None: True)
+    claude = fake_claude_factory([message(text_block("Okay."))])
+    session, stt, tts, control = make_session(settings, script, pims, claude, transfer_ok=True)
+    live = LiveCalls(tmp_path / "live.json")
+    session.live, session.call_ref = live, "call-1"
+    live.add("call-1", "4105550142")
+    await session.start()
+    await say(stt, "She's having a seizure")
+    await asyncio.sleep(0.1)
+    calls = read_status(tmp_path / "live.json")["calls"]
+    assert calls[0]["urgency"] == "emergency" and calls[0]["red_flags"] == 1
+    assert session.state.urgency == "emergency"

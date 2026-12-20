@@ -102,3 +102,4 @@ button.secondary { background:#fff; color:#22303f; border-color:#c9ced6; }
 .live-calls th, .live-calls td { text-align:left; padding:.4rem .6rem; border-bottom:1px solid #e5e7eb; }
 .live-calls td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .live-calls tr.ringing { background:var(--amber-bg); }
+.live-calls tr.emergency { background:var(--red-bg); }

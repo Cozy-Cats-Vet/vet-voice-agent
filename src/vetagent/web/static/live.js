@@ -33,14 +33,23 @@
     rows.replaceChildren();
     for (const c of calls) {
       const tr = document.createElement("tr");
+      const urg = document.createElement("td");
+      if (c.urgency === "emergency" || c.urgency === "same_day") {
+        const b = document.createElement("span");
+        b.className = `badge ${c.urgency}`;
+        b.textContent = c.urgency === "emergency" ? "Emergency" : "Same day";
+        urg.append(b);
+      }
       tr.append(
+        urg,
         cell(clock(c.started_at), "num"),
         cell(phone(c.caller_number), "num"),
         cell(c.client_name || "Not identified"),
         cell(`${c.status} (${clock(c.status_since)})`),
         cell(c.transfer_attempts ? String(c.transfer_attempts) : "")
       );
-      if (c.status === "ringing the front desk") tr.className = "ringing";
+      if (c.urgency === "emergency") tr.className = "emergency";
+      else if (c.status === "ringing the front desk") tr.className = "ringing";
       rows.append(tr);
     }
     empty.hidden = calls.length > 0;

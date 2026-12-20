@@ -4,8 +4,8 @@ The agent (`python -m vetagent run`) writes this to a small JSON file next to th
 (`python -m vetagent web`, a separate process) reads it for the Live page. The file is rewritten on every change
 and at least every `HEARTBEAT_S` seconds, so the portal can tell a quiet agent from one that has stopped.
 
-Only what the page shows is written: start time, caller number, client name, what is happening now and how many
-times the front desk was tried. Nothing the caller said.
+Only what the page shows is written: start time, caller number, client name, urgency so far (and how many
+emergency checks fired), what is happening now and how many times the front desk was tried. Nothing the caller said.
 """
 
 from __future__ import annotations
@@ -51,7 +51,8 @@ class LiveCalls:
         with self._lock:
             self._calls[ref] = {"ref": ref, "caller_number": caller_number, "client_name": "",
                                 "started_at": (started_at or datetime.now(timezone.utc)).isoformat(timespec="seconds"),
-                                "status": TALKING, "status_since": _now(), "transfer_attempts": 0}
+                                "status": TALKING, "status_since": _now(), "transfer_attempts": 0,
+                                "urgency": "routine", "red_flags": 0}
         self.write()
 
     def update(self, ref: str, **fields) -> None:

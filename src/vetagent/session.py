@@ -372,6 +372,7 @@ class CallSession:
             self.state.red_flags.append(hit.flag_id)
             self.state.add_action("red_flag", flag=hit.flag_id, matched=hit.matched_text)
             self.state.note_urgency("emergency")
+            self._live()  # show it on the Live page before the emergency lines play
             await self._emergency(text)
             return
         note, self._pending_note = self._pending_note, None
@@ -460,6 +461,7 @@ class CallSession:
     async def _clef_emergency(self, caller_text: str, v: ClefVerdict, replied: bool) -> None:
         log.warning("Clef flagged an emergency (p=%.2f, urgency=%s, %.0f ms)", v.p_emergency, v.urgency, v.ms)
         self.state.red_flags.append("clef")
+        self._live()
         self.state.add_action("red_flag", flag="clef", p_emergency=round(v.p_emergency, 3), urgency=v.urgency,
                               ms=round(v.ms), after_reply=replied)
         self.state.note_urgency("emergency")
@@ -688,6 +690,7 @@ class CallSession:
             return
         c = self.state.client
         self.live.update(self.call_ref, status=status, transfer_attempts=self._transfer_attempts,
+                         urgency=self.state.urgency, red_flags=len(self.state.red_flags),
                          caller_number=self.state.caller_number or None,
                          client_name=f"{c.first_name} {c.last_name}".strip() if c else None)
 
