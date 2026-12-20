@@ -29,7 +29,11 @@ def main(argv: list[str] | None = None) -> int:
     con.add_argument("--scenarios", default="config/scenarios.yaml")
     con.add_argument("--runs", type=int, default=5, help="runs per scenario")
     con.add_argument("--only", action="append", default=[], help="scenario id to run (repeatable)")
+    con.add_argument("--tag", action="append", default=[], help="run only scenarios with this tag (repeatable)")
     con.add_argument("--parallel", type=int, default=3, help="runs in flight at once")
+    con.add_argument("--fail-on", choices=["any", "expected"], default="any",
+                     help="exit non-zero when a scenario varies or misses expectations (any), or only when it "
+                          "misses expectations (expected)")
     sub.add_parser("web", help="serve the call-records page (put it behind the reverse proxy)")
     sub.add_parser("nectarvet-note-types", help="list the clinic's NectarVet communication note types")
     sub.add_parser("nectarvet-appointment-types", help="list NectarVet appointment types (ids for booking.types)")
@@ -196,6 +200,8 @@ async def _consistency_command(settings, args) -> int:
     scenarios = load_scenarios(settings.resolve(args.scenarios))
     if args.only:
         scenarios = [s for s in scenarios if s.id in args.only]
+    if args.tag:
+        scenarios = [s for s in scenarios if set(s.tags) & set(args.tag)]
     if not scenarios:
         print("no scenarios to run")
         return 2
@@ -213,6 +219,8 @@ async def _consistency_command(settings, args) -> int:
     out.write_text(json.dumps({"model": settings.llm.model, "effort": settings.llm.effort, "runs": args.runs,
                                "summaries": summaries, "runs_detail": raw, "usage": usage}, indent=2, default=str))
     print(f"full report with transcripts: {out}")
+    if args.fail_on == "expected":
+        return 0 if all(s["as_expected"] for s in summaries) else 1
     return 0 if all(s["consistent"] and s["as_expected"] for s in summaries) else 1
 
 

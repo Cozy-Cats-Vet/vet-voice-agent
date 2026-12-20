@@ -364,6 +364,8 @@ red_flags:
       - "(ate|eaten|eat|got into|swallowed|chewed( up)?|licked)\\b.{0,40}\\b(chocolate|grapes?|raisins?|xylitol|sugar.?free gum|rat poison|mouse poison|antifreeze|lil(y|ies)|ibuprofen|advil|motrin|aspirin|tylenol|acetaminophen|aleve|naproxen|adderall|marijuana|edibles?|essential oils?)"
       # Pills or medicine that weren't the cat's own dose ("she won't eat her pills" is not a toxin call).
       - "(ate|eaten|got into|swallowed|chewed( up)?)\\b.{0,30}\\b(my|our|someone'?s|human|people|a bottle of|the bottle of|too many|extra|a double|double)\\b.{0,15}\\b(pills?|medications?|medicine|meds|tablets?)"
+      # Human pain medicine the owner gave ("I gave her a Tylenol"): acetaminophen is deadly to cats.
+      - "(gave|give|given|giving)\\b.{0,20}\\b(tylenol|acetaminophen|paracetamol|ibuprofen|advil|motrin|aleve|naproxen)"
       - "(dog|canine)'?s? (flea|tick|frontline|advantage|k9|seresto)"
       - "(flea|tick) \\w+ for dogs"
       - "advantix|vectra 3d"

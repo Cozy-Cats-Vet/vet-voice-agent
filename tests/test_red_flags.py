@@ -77,6 +77,9 @@ MUST_MATCH = {
     # Blood after a gap of a few words still counts when nothing negates it.
     "threw up this morning and there was blood": "gi_blood",
     "puking with streaks of blood": "gi_blood",
+    # Owner-given human pain medicine (added with the scenario test bank, Dec 2026).
+    "I gave her a Tylenol last night": "toxin",
+    "I gave him half an Advil": "toxin",
 }
 
 MUST_NOT_MATCH = [
@@ -107,6 +110,8 @@ MUST_NOT_MATCH = [
     "vomiting, no blood in it",
     "she's been vomiting, I haven't seen any blood",
     "he threw up and I didn't see blood",
+    "I never gave her any Tylenol",
+    "the vet gave us gabapentin for her",
 ]
 
 

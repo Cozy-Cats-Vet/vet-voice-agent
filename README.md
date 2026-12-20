@@ -427,6 +427,8 @@ exist), and the outcome is saved in the call log under `alerts`. Alerts never ho
 ```bash
 python -m vetagent consistency --runs 5                 # every scenario in config/scenarios.yaml
 python -m vetagent consistency --runs 10 --only sick_same_day
+python -m vetagent consistency --runs 3 --tag emergency  # only scenarios tagged emergency
+python -m vetagent consistency --runs 3 --fail-on expected  # exit 1 only when a scenario misses expectations
 ```
 
 Each scenario is a scripted call: caller ID, a fixed clinic time (so open/closed never depends on when you run it) and
@@ -440,14 +442,29 @@ NectarVet. For each scenario the report lists how often the runs agreed on each 
 - what was recorded for staff
 - red flags
 
-It also shows how often the runs matched the scenario's `expect` values. Wording isn't compared. The full JSON report with
-every transcript goes to `logs/consistency/`. The command exits non-zero if any scenario varied or missed an expectation,
-so it can run before each script change goes live.
+It also shows how often the runs matched the scenario's checks. Wording isn't compared. There are three kinds:
+- `expect`: the exact value of a decision (`urgency: same_day`, `requests: ["message:same_day"]`).
+- `includes`: items that must appear in a list field (`tools: [take_message]`: a message was really recorded).
+- `excludes`: values that must never appear (`outcome: [transferred]` on a closed day, `urgency: [emergency]` for a
+  calm answer, `tools: [find_slots]` for a new client).
 
-The ten starter scenarios cover booking, a same-day sick cat (transferred while open, an urgent message on Sunday), emergencies open and closed, a refill, a new client, a
-dog caller, a desk transfer with a keyed callback number, and a price question that must not be guessed. Only list in
-`expect` what the clinic has decided is correct. Each run costs about as much as a short call, so 9 scenarios × 5 runs is
-on the order of $1–2 (10 × 5 a bit more).
+A broken `includes`/`excludes` rule shows as `*rule ... (in N of M runs)`. The full JSON report with every transcript
+goes to `logs/consistency/`. The command exits non-zero if any scenario varied or missed a check (`--fail-on any`, the
+default), or only when one missed a check (`--fail-on expected`, for automated runs where harmless differences such as
+the number of tool calls shouldn't fail the build).
+
+`config/scenarios.yaml` holds 59 scenarios, tagged so a group can be run alone (`--tag`): emergencies the phrase list
+catches (open, closed, lunch, Christmas, a failed transfer, a routine call that turns into one), emergencies only
+Claude or Clef can catch (`model_only`), calm answers that must not become emergencies ("no blood", past history,
+good news), same-day problems in every clinic state (open, lunch, Saturday, just after closing, Christmas, a transfer
+nobody answers), routine problems, booking and appointment requests (surgery, a new client, a cancellation), messages
+(records, billing, a withheld number, a pet sitter, two reasons in one call), general questions, asking for a person
+(open, lunch, closed), end of life, and cats only. Only list what the clinic has decided is correct.
+
+`pytest` also checks the bank for free: every scenario's expected red flags must match what the phrase list finds in
+its caller lines, so a red-flag edit that breaks a scenario fails before any Claude run. Each run costs about as much
+as a short call: the 11 original scenarios × 3 runs cost about $1 on Sonnet 5.5 (December 2026), so the full bank × 3
+is roughly $5–6.
 
 When a decision varies, read the transcripts. Then tighten the matching flow, triage item or decision rule, or move
 that decision into code.
@@ -613,7 +630,7 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 
 ## What has been tested
 
-- **`pytest`: 412 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 421 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
@@ -642,7 +659,8 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
     check, records from two calls in the same second, and the Script page (check vs save, invalid YAML, repeated
     keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save).
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
-    consistency runner (scoring, pinned clock, starter scenarios valid).
+    consistency runner (scoring, pinned clock, includes/excludes rules, tags, the scenario bank's size and its red
+    flags matching the phrase list).
   - **Holidays and lunch:** closed all day on a holiday, next opening skips holidays, emergencies only at lunch, the
     lunch callback wording, and invalid dates or times refused (also on the Script page).
   - **Call pop:** AMI login and refused logins, a silent connection dropped, a bad event not dropping it, which AMI events pop (trunk or extension, one pop
