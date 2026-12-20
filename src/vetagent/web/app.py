@@ -385,16 +385,19 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
                                 review_client, rv.model, rv.effort, rv.interval_s)
 
     async def retention_loop():
-        # The agent prunes after each call; this covers quiet stretches (weekends, holidays) and a portal running alone.
-        from ..retention import prune
+        # Once a day at prune_at (clinic time, overnight by default): nothing is deleted during the working day.
+        from ..retention import parse_hhmm, prune, seconds_until
 
+        at = parse_hhmm(settings.prune_at)
         while True:
+            await asyncio.sleep(seconds_until(at, datetime.now(tz)))
             try:
                 await asyncio.to_thread(prune, settings.resolve(settings.call_log_dir),
                                         settings.keep_call_records_days, None, settings.resolve(web.inbox_db))
+                if calllog is not None:
+                    await asyncio.to_thread(calllog.prune_old)
             except Exception:
                 logging.getLogger("vetagent.web").exception("could not remove old call records")
-            await asyncio.sleep(3600)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):

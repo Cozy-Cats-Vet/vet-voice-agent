@@ -30,7 +30,6 @@ from .pims import Communication, PimsClient
 from .pims.base import normalize_phone
 from .safety import RedFlagDetector
 from .script import Script, _parse_hours
-from .retention import prune_now_and_then
 from .speech import SAMPLE_RATE, SpeechToText, TextToSpeech
 from .tools import CallState, ToolExecutor, describe_clients
 
@@ -914,11 +913,6 @@ class CallSession:
                 (Path(log_dir) / name).write_text(json.dumps(payload, indent=2))
         except Exception:
             log.exception("could not send alerts")
-        try:
-            prune_now_and_then(Path(log_dir), self.settings.keep_call_records_days,
-                               inbox_db=self.settings.resolve(self.settings.web.inbox_db))
-        except Exception:
-            log.exception("could not remove old call records")
 
     def _fallback_summary(self) -> str:
         if self.state.transfer or self.outcome.startswith("transferred"):

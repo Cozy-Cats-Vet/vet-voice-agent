@@ -72,12 +72,6 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = load_settings(args.settings)
     script_path = settings.resolve(settings.script)
-    if args.cmd in ("run", "web"):
-        from .retention import prune
-
-        prune(settings.resolve(settings.call_log_dir), settings.keep_call_records_days,
-              inbox_db=settings.resolve(settings.web.inbox_db))
-
     if args.cmd == "check-script":
         from . import script_edit
 

@@ -374,7 +374,11 @@ def test_mark_refuses_oversized_body_before_reading(client):
     assert r.status_code == 413
 
 
-def test_portal_removes_old_call_records_on_start(web_settings, folder):
+def test_portal_removes_old_call_records_overnight(web_settings, folder, monkeypatch):
+    from vetagent import retention
+
+    waits = iter([0.0])  # "it's prune_at now", then wait a day
+    monkeypatch.setattr(retention, "seconds_until", lambda at, now: next(waits, 86400.0))
     web_settings.keep_call_records_days = 30
     folder.mkdir(parents=True, exist_ok=True)
     old = (datetime.now(timezone.utc) - timedelta(days=40)).strftime("%Y%m%dT%H%M%S") + "_4105550142_ab12cd"

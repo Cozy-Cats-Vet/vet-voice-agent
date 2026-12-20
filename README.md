@@ -651,8 +651,9 @@ Once a call is older than that:
   skipped, so the recording isn't sent to Deepgram again). Recordings on the NAS belong to the UCM and are never
   touched. The database overwrites deleted text on disk (`secure_delete`), so it can't be read back from free space.
 
-The agent checks after each call (at most hourly), and the portal checks when it starts and then every hour, so
-records go on time through quiet weekends and holidays too. Not covered: the application logs (`docker compose logs`),
+The portal (`python -m vetagent web`) deletes them once a day at `prune_at` (clinic time, default `03:00`), so
+nothing disappears during the working day; the agent itself never deletes anything. If the portal isn't running,
+nothing is deleted until it is. Not covered: the application logs (`docker compose logs`),
 which carry call events and phone numbers and follow Docker's own log rotation, and copies anyone downloaded.
 
 ## Booking (requests wait for staff approval)
@@ -791,7 +792,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
     required fields, and a repeated refusal).
   - **Records and privacy:** lookups (phone, or last name with cat's name; a name alone refused; shared numbers name
     nobody), hidden record fields, new-client wording, the cats-only rules, record retention (every file of an old call by its
-    start time, inbox read marks, the portal's hourly check, overwriting deleted staff-call text).
+    start time, inbox read marks, the portal's nightly run and its time across a daylight-saving change, overwriting deleted staff-call text).
   - **Booking:** every safeguard, nearest times when nothing matches, a repeated search, a third search in one turn, and the NectarVet slot and request calls.
   - **Messages:** words and recording attached, ending by phrase, #, pause or silence, hang-ups, emergency words during
     a message, unfinished calls, mailboxes.

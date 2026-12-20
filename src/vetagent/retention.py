@@ -5,6 +5,8 @@ recording if the phone system's audio was placed beside it (`.wav`, `.mp3`, `.og
 (`_msg<N>.wav`). A call's age comes from the start time in its name, so a record that staff edited later (a
 correction, a review) still goes on time, together with its audio. Files without that name fall back to their own
 modification time. Once a call's files are gone, its read marks in the inbox database are removed too.
+
+The portal runs this once a day at `prune_at` (clinic time, overnight by default); see web.app.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ import re
 import sqlite3
 import time
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -22,9 +24,6 @@ log = logging.getLogger(__name__)
 CALL_SUFFIXES = (".json", ".wav", ".mp3", ".ogg", ".json.tmp")
 _STEM = re.compile(r"^(\d{8}T\d{6})_[^.]*?(?:_msg\d{1,3})?(?:\.json\.tmp|\.[a-z0-9]+)$")
 _MSG = re.compile(r"_msg\d{1,3}$")
-
-_last_run: dict[Path, float] = {}
-
 
 def _is_call_file(f: Path) -> bool:
     return f.name.endswith(CALL_SUFFIXES) and f.is_file()
@@ -89,10 +88,16 @@ def forget_read_marks(log_dir: Path, inbox_db: Path) -> int:
     return len(gone)
 
 
-def prune_now_and_then(log_dir: Path, days: int, every_s: float = 3600, inbox_db: Path | None = None) -> int:
-    """prune(), at most once per `every_s` for each folder (called after every call and hourly by the portal)."""
-    t = time.monotonic()
-    if t - _last_run.get(log_dir, -every_s) < every_s:
-        return 0
-    _last_run[log_dir] = t
-    return prune(log_dir, days, inbox_db=inbox_db)
+def parse_hhmm(value: str) -> dtime:
+    """ "03:00" -> 03:00. Raises ValueError for anything else."""
+    h, m = value.strip().split(":")
+    return dtime(int(h), int(m))
+
+
+def seconds_until(at: dtime, now: datetime) -> float:
+    """Seconds from `now` (aware, clinic time) to the next `at` on the clock; a full day if it is `at` right now."""
+    nxt = now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
+    if nxt <= now:
+        nxt += timedelta(days=1)
+    # Wall-clock arithmetic in the clinic's zone, so a daylight-saving change doesn't shift the run by an hour
+    return (nxt.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds()

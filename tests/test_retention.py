@@ -3,7 +3,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from vetagent.calllog.store import CallLogStore
-from vetagent.retention import call_stem, forget_read_marks, prune, prune_now_and_then
+from vetagent.retention import call_stem, forget_read_marks, parse_hhmm, prune, seconds_until
 from vetagent.web.store import ReadState
 
 
@@ -53,15 +53,17 @@ def test_read_marks_of_deleted_calls_are_dropped(tmp_path):
     assert forget_read_marks(tmp_path, tmp_path / "missing.sqlite") == 0
 
 
-def test_prune_now_and_then_runs_at_most_hourly(tmp_path):
-    f = tmp_path / "a.json"
-    f.write_text("x")
-    os.utime(f, (0, 0))
-    assert prune_now_and_then(tmp_path, 1) == 1
-    g = tmp_path / "b.json"
-    g.write_text("x")
-    os.utime(g, (0, 0))
-    assert prune_now_and_then(tmp_path, 1) == 0 and g.exists()
+def test_nightly_schedule():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("America/New_York")
+    at = parse_hhmm("03:00")
+    assert seconds_until(at, datetime(2026, 12, 20, 2, 59, tzinfo=tz)) == 60
+    assert seconds_until(at, datetime(2026, 12, 20, 3, 0, tzinfo=tz)) == 86400  # just ran: tomorrow
+    assert seconds_until(at, datetime(2026, 12, 20, 14, 0, tzinfo=tz)) == 13 * 3600
+    # The night clocks go forward (March 14, 2027): 3 AM is still 3 AM on the wall, one hour sooner
+    assert seconds_until(at, datetime(2027, 3, 13, 14, 0, tzinfo=tz)) == 12 * 3600
 
 
 def test_staff_call_database_overwrites_deleted_text(tmp_path):

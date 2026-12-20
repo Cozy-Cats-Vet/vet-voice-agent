@@ -37,8 +37,8 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
   handed the same caller over in the 15 minutes before, with a link to the agent's call. The outcome filter has
   "Staff calls (in and out)" and "Any AI agent call". Outgoing calls (a staff extension dialing out) are
   transcribed and summarized the same way; the number shown is the one dialed. Search covers transcripts, summaries and phone numbers.
-- **Retention.** `keep_call_records_days` also clears staff-call transcripts and summaries (the database
-  overwrites deleted text on disk), and recordings
+- **Retention.** `keep_call_records_days` also clears staff-call transcripts and summaries, in the portal's
+  nightly run at `prune_at` (the database overwrites deleted text on disk), and recordings
   already older than that are never sent to Deepgram, even inside `backfill_months`. Recordings on the NAS
   belong to the UCM and are never changed or deleted.
 
