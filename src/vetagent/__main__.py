@@ -38,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
     rv.add_argument("--days", type=float, default=7, help="records from the last this many days")
     rv.add_argument("--force", action="store_true", help="review again records that already have a review")
     rv.add_argument("--no-claude", action="store_true", help="only the free checks in code")
+    dr = sub.add_parser("draft-scenarios", help="scenario drafts (personal details removed) from calls marked as wrong")
+    dr.add_argument("--days", type=float, default=None, help="only calls marked in the last this many days")
     sub.add_parser("web", help="serve the call-records page (put it behind the reverse proxy)")
     sub.add_parser("nectarvet-note-types", help="list the clinic's NectarVet communication note types")
     sub.add_parser("nectarvet-appointment-types", help="list NectarVet appointment types (ids for booking.types)")
@@ -97,6 +99,21 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_consistency_command(settings, args))
     if args.cmd == "review":
         return asyncio.run(_review_command(settings, args))
+    if args.cmd == "draft-scenarios":
+        from zoneinfo import ZoneInfo
+
+        from .drafts import write_drafts
+        from .script import load_script
+
+        tz = ZoneInfo(load_script(settings.resolve(settings.script)).clinic.timezone)
+        log_dir = settings.resolve(settings.call_log_dir)
+        path, n = write_drafts(log_dir, log_dir.parent / "scenario-drafts", tz, args.days)
+        if not n:
+            print("no calls are marked as handled wrong")
+            return 0
+        print(f"{n} scenario drafts written to {path}\nRead every line before copying one into config/scenarios.yaml: "
+              "names and details the redaction can't recognise may remain.")
+        return 0
 
     if args.cmd == "calllog":
         return _calllog_command(settings, args)

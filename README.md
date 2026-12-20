@@ -68,6 +68,7 @@ src/vetagent/callpop/       call pop: AMI watcher and caller lookup for the port
 src/vetagent/calllog/       staff calls: NAS recordings -> Deepgram transcript -> Claude summary (docs/calllog.md)
 src/vetagent/consistency.py replays config/scenarios.yaml through Claude and scores the decisions
 src/vetagent/review.py      after-call review of the agent's calls: checks in code plus a grade by Claude
+src/vetagent/drafts.py      scenario drafts, with personal details removed, from calls marked as wrong
 .github/workflows/tests.yml pytest on every PR; the scenario check on decision changes and weekly
 ```
 
@@ -190,6 +191,7 @@ python -m vetagent nectarvet-note-types    # list NectarVet communication note t
 python -m vetagent nectarvet-appointment-types  # appointment type ids for booking.types
 python -m vetagent consistency --runs 5    # replay config/scenarios.yaml through Claude 5x each; compare decisions
 python -m vetagent review --days 7         # review the agent's past calls (checks in code + Claude)
+python -m vetagent draft-scenarios          # test-call drafts from calls staff marked as wrong (redacted)
 python -m vetagent test-alert after_hours   # post a test alert to the after-hours Chat space
 python -m vetagent web                     # call records page (serve it behind the reverse proxy)
 python -m vetagent calllog status          # staff calls: what is queued, failed or waiting for a summary
@@ -603,6 +605,8 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
 - **Staff calls** (`calllog`, off by default): recordings of calls staff answered go to Deepgram with model-training
   opt-out and card-number masking, and their transcripts (never audio) go to Claude for a summary. The portal then
   shows whole staff conversations, so keep it limited to clinic computers. See [docs/calllog.md](docs/calllog.md).
+- **Scenario drafts** from calls marked as wrong are redacted (numbers, emails, card dates, the client's and pets'
+  names) and written under `logs/`, never into the repository; a person checks each one before it becomes a test.
 - **After-call review** (`review`, off by default): with `use_claude` on, each agent call's transcript and actions
   (as in the call record) go to Claude for a grade. No audio and no records data beyond what the call record holds.
 
@@ -652,6 +656,24 @@ The result is saved in the call record under `review`. A call with any high or m
 chip, the call list has a **Needs review** filter, and the call page has an **After-call review** card. To review past
 calls: `python -m vetagent review --days 7` (`--no-claude` for the checks in code only, `--force` to review again).
 
+### Calls handled wrong become test calls
+
+Each call page has a **Was this call handled wrong?** form: staff pick the urgency it should have had and say what
+should have happened. The mark is saved in the call record under `correction` (and can be removed). Then:
+
+```bash
+python -m vetagent draft-scenarios            # every marked call; --days 30 for recent marks only
+```
+
+writes `logs/scenario-drafts/drafts-<time>.yaml`, one scenario draft per marked call: the caller's lines in order,
+the same weekday and clinic time moved to the scenario week (Dec 14–20, 2026), the mock client's number and names
+in place of the real ones, and `expect.urgency` from the mark. Before anything is written, runs of 7 or more digits
+(spoken or written: phone, card and account numbers) are replaced, emails and card expiry dates removed, and the
+client's and pets' names from the record swapped for the mock client's. Names the record doesn't hold (staff,
+family, other people) can't be caught reliably, so a person reads every line, rewords the turns so each answers the
+question the agent should ask next, checks the expectations, and only then copies the draft into
+`config/scenarios.yaml` (tag `from_real_call`). The drafts file stays out of git (`logs/` is ignored).
+
 ## Automated checks
 
 `.github/workflows/tests.yml` runs on GitHub:
@@ -670,7 +692,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 435 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 448 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
@@ -706,6 +728,9 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
   - **After-call review:** each check in code, the grading prompt and schema, saving findings (most severe first),
     a failed grade, records skipped while fresh or reviewed, the background worker, and the portal's chip, filter and
     card.
+  - **Calls marked as wrong:** the form (mark, remove, bad input, cross-site refused), redaction of card and phone
+    numbers (written and spoken), emails, expiry dates and names, the scenario week, and drafts that load as
+    scenarios with no personal details.
   - **Call pop:** AMI login and refused logins, a silent connection dropped, a bad event not dropping it, which AMI events pop (trunk or extension, one pop
     per call until hang-up, outbound never), the caller lookup arriving after the pop, the live page and its
     script policy, the test button's cross-site check, and a tab that falls behind reconnecting.

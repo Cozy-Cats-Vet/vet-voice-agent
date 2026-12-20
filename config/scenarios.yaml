@@ -18,6 +18,7 @@
 # - includes: optional. Items that must appear in a list field (tools, requests, red_flags), e.g. tools: [take_message].
 # - excludes: optional. Values that must never appear, any field, e.g. outcome: [transferred], urgency: [emergency].
 # - tags: optional. Run a group alone with --tag, e.g. emergency, model_only, lunch, holiday, negation.
+#   from_real_call: drafted by `python -m vetagent draft-scenarios` from a call staff marked as wrong, then checked by hand.
 # pytest checks that each scenario's expected red_flags match what the phrase list finds in its caller lines.
 # Uses the mock clients in config/mock_pims.yaml: Dana Morales 410-555-0142 (cats Biscuit and Miso),
 # Priya Shah 443-555-0199 (cat Pepper).

@@ -97,3 +97,4 @@ button.secondary { background:#fff; color:#22303f; border-color:#c9ced6; }
 .review { list-style:none; padding:0; margin:0; }
 .review > li { border-left:3px solid var(--sub); padding:4px 10px; margin:6px 0; }
 .review > li.high { border-color:var(--red); } .review > li.medium { border-color:#e0a100; }
+.correction label { display:block; margin:6px 0; } .correction textarea { width:100%; }

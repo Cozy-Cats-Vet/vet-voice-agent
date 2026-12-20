@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import math
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 from zoneinfo import ZoneInfo
@@ -202,6 +203,36 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         read_state.mark(ids, state == "read")
         return RedirectResponse(_safe_next((form.get("next") or [""])[0], "/messages"), status_code=303)
 
+    async def correct(request: Request) -> Response:
+        """Staff mark a call as handled wrong: the urgency it should have had and a note. Saved in the call record;
+        `python -m vetagent draft-scenarios` turns marked calls into test scenarios with personal details removed."""
+        if not _same_origin(request):
+            return PlainTextResponse("Cross-site request refused", status_code=403)
+        rec = store.get(request.path_params["name"])
+        if rec is None:
+            return PlainTextResponse("Call not found", status_code=404)
+        body = await request.body()
+        if len(body) > 8_000:
+            return PlainTextResponse("Note too long", status_code=413)
+        form = parse_qs(body.decode("utf-8", "replace"))
+        urgency = (form.get("urgency") or [""])[0]
+        note = (form.get("note") or [""])[0].strip()[:1000]
+        clear = (form.get("clear") or [""])[0] == "1"
+        if not clear and urgency not in ("", "emergency", "same_day", "routine"):
+            return PlainTextResponse("Unknown urgency", status_code=400)
+        if not clear and not (urgency or note):
+            return PlainTextResponse("Say what should have happened", status_code=400)
+        data = json.loads(rec.path.read_text())
+        if clear:
+            data.pop("correction", None)
+        else:
+            data["correction"] = {"urgency": urgency, "note": note,
+                                  "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        tmp = rec.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, indent=2))
+        tmp.replace(rec.path)
+        return RedirectResponse(f"/calls/{rec.name}", status_code=303)
+
     async def message_audio(request: Request) -> Response:
         rec = store.get(request.path_params["name"])
         f = rec.message_audio(request.path_params["index"]) if rec else None
@@ -294,6 +325,7 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
         Route("/messages", inbox),
         Route("/messages/mark", mark, methods=["POST"]),
         Route("/calls/{name}/json", raw),
+        Route("/calls/{name}/correction", correct, methods=["POST"]),
         Mount("/static", StaticFiles(directory=str(HERE / "static")), name="static"),
     ]
     if web.script_editor:
