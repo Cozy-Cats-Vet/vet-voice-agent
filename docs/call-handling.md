@@ -60,7 +60,7 @@ their cat's name. A name alone never finds a record, and Ava never says whether 
 number, or last name and the cat's name, match. It asks the caller's name and how they're related and puts both in the
 message. It reads nothing from the records to them.
 
-**Which cat, and why they're calling.** Each call type has its own questions (section 4). Ava asks one question at a
+**Which cat, and why they're calling.** Each call type has its own questions ([section 4](#4-how-ava-sorts-calls)). Ava asks one question at a
 time, in order, and skips anything already answered.
 
 **Phone numbers typed on the keypad** are read back straight away in groups ("I have four one zero, five five five,
@@ -97,8 +97,8 @@ which is same-day (transferred while open). *The script marks this wording for c
 7. "How is their energy compared to normal?"
 8. "Is there any chance they got into something, like lilies, medication, flea products, or string?"
 
-**Outcome:** Ava sets the urgency from the triage lists (section 5):
-- **Emergency:** see section 6.
+**Outcome:** Ava sets the urgency from the triage lists ([section 5](#5-urgency-the-triage-lists)):
+- **Emergency:** see [section 6](#6-how-emergencies-are-caught).
 - **Same-day while open (not at lunch):** as soon as an answer makes it same-day, Ava asks the toxin question (if not
   yet asked), says *"Since [cat's name] should be seen today, I'll connect you with our team now so they can find a
   time. One moment."* and transfers. Same-day problems can never be booked by Ava.
@@ -242,12 +242,12 @@ a plain "yes" or "no" is still checked, since it can answer a question like "Is 
 it caught 23 of 25 emergencies with no false alarms, against 9 of 25 for the original phrase list. If it is slow or
 down, the call goes on without it.
 
-**3. Ava's own judgement,** using the triage lists in section 5. This catches emergencies described in words neither
+**3. Ava's own judgement,** using the triage lists in [section 5](#5-urgency-the-triage-lists). This catches emergencies described in words neither
 check knows, for example "my cat's tongue looks kind of purple and she's really weak" (test call
 `em_model_purple_tongue`).
 
 **What happens next** depends on the time: transfer while open (including lunch); at lunch, if nobody answers, an
-urgent message; outside lunch, if nobody answers, or when closed, the emergency website (section 7 and 9).
+urgent message; outside lunch, if nobody answers, or when closed, the emergency website ([section 7](#7-transfers-to-a-person) and [9](#9-after-hours-holidays-and-lunch)).
 
 ## 7. Transfers to a person
 
@@ -261,7 +261,7 @@ Ava hands the call to the front desk (one phone extension or ring group, set in 
 
 **When the clinic is closed (after hours or on a holiday), Ava never transfers.** If a caller asks for a person it
 says: *"Our team has gone home for the day, but I can take a message, and they'll call you back after we open [next
-opening time]."* At lunch, only emergencies are transferred (section 9).
+opening time]."* At lunch, only emergencies are transferred ([section 9](#9-after-hours-holidays-and-lunch)).
 
 **How a transfer works.** Ava rings the front desk itself while the caller hears ringing, and hands the caller over only
 once someone picks up. It lets the front desk ring for about 24 seconds (about four rings, `sip.transfer_ring_s`). If
@@ -347,7 +347,7 @@ it. Who routes calls to it after hours and at lunch needs to be decided and test
 
 ## 10. When things go wrong
 
-- **If the emergency transfer fails,** the caller hears the fixed line in section 7, not words improvised by the AI.
+- **If the emergency transfer fails,** the caller hears the fixed line in [section 7](#7-transfers-to-a-person), not words improvised by the AI.
 - **If Ava's AI service fails or declines a request,** fixed lines take over (`fallbacks` in the script): while open,
   the caller is transferred; while closed, or if that transfer fails too, they hear the emergency website (for urgent
   care) and are asked to leave a voicemail-style message, which is recorded and filed without the AI; at lunch, a
@@ -499,23 +499,23 @@ the file or on the portal's **Script** page, which checks every change before sa
 versions. Changes apply from the next call. The parts:
 
 - `clinic`: name, phone, address, hours, `holidays`, `lunch_break`, `emergency_website`, the cats-only `species_seen`.
-- `greeting`, `style` and `rules`: how Ava introduces itself, how it should sound, and the hard rules in section 11.
+- `greeting`, `style` and `rules`: how Ava introduces itself, how it should sound, and the hard rules in [section 11](#11-what-ava-will-and-wont-say-or-decide).
 - `decision_rules`: numbered steps Ava follows to choose a call type, the question order, urgency (from the triage
   lists only; the more urgent level when in doubt; never lowered), and what to do when it doesn't know (say so, offer a
   message, never guess).
 - `phrases`: exact sentences for key moments.
-- `examples`: the example calls in section 12. Keep them in step with the call types; a test checks that the sick-cat
+- `examples`: the example calls in [section 12](#12-example-calls). Keep them in step with the call types; a test checks that the sick-cat
   example follows the flow's question order.
 - `flows`: each call type has `when` (when it applies), ordered `questions` (`ask` plus optional `guidance`), and
   `completion` (what to do at the end). Add one by copying one.
-- `triage`: the lists in section 5.
-- `red_flags`: the emergency phrases in section 6, written as patterns. `tests/test_red_flags.py` and the 58 lines in
+- `triage`: the lists in [section 5](#5-urgency-the-triage-lists).
+- `red_flags`: the emergency phrases in [section 6](#6-how-emergencies-are-caught), written as patterns. `tests/test_red_flags.py` and the 58 lines in
   `bench/clef/cases.jsonl` must keep passing when they change.
 - `emergency_response`: the emergency wording for open, closed, lunch and a failed transfer, and `action_when_closed`.
-- `booking`, `new_clients`: section 4.
+- `booking`, `new_clients`: [section 4](#4-how-ava-sorts-calls).
 - `messages`: mailboxes (who returns which calls), voice-message settings, callback promises, and whether calls that
   end early go to the inbox.
-- `keypad`, `call_limits`, `fallbacks`: section 3 and section 10.
+- `keypad`, `call_limits`, `fallbacks`: [section 3](#3-what-ava-asks-callers) and [section 10](#10-when-things-go-wrong).
 - `staff_calls`: what the AI looks for when summarizing calls staff answered (not used by Ava).
 
 **Test after a significant change.** The 63 test calls in [`config/scenarios.yaml`](../config/scenarios.yaml) are
@@ -528,8 +528,8 @@ end of life, and cats only. Only list what the clinic has decided is correct. Se
 
 ## 15. Decisions for you to approve
 
-1. **Emergency list** in the triage section (section 5), including whether heat stroke, difficult birth and "vomiting many times" are worded the way you want.
-2. **The fixed emergency phrase list** (section 6, marked "VET SIGN-OFF NEEDED" in the script), and the example misses listed below.
+1. **Emergency list** in the triage section ([section 5](#5-urgency-the-triage-lists)), including whether heat stroke, difficult birth and "vomiting many times" are worded the way you want.
+2. **The fixed emergency phrase list** ([section 6](#6-how-emergencies-are-caught), marked "VET SIGN-OFF NEEDED" in the script), and the example misses listed below.
 3. **What counts as same-day vs routine**, especially "not eating 24 hours" (kitten: half a day) and urinary changes.
 4. **Toxin and string wording** in the toxin question, and the advice "don't pull on anything hanging from the mouth or rear".
 5. **The emergency referral:** callers are sent to the list of emergency hospitals at cozycats.vet/emergencies, spoken as "cozy cats dot vet slash emergencies". Is that page kept up to date, is the wording right, and should Ava name one hospital instead (or as well) once you've checked the current voicemail?
@@ -551,7 +551,7 @@ end of life, and cats only. Only list what the clinic has decided is correct. Se
 21. **End-of-life wording**, what to offer (cremation, ashes), and the sympathy line.
 22. **Cats-only handling:** wording for other animals, and that emergencies for other animals get the emergency referral.
 23. **Clinic details:** name, phone, address and hours are the real ones. Emergencies are referred to the website list. Services are still sample values.
-24. **Test calls:** please read the list in `config/scenarios.yaml` (section 14) and say where the expected outcome is wrong.
+24. **Test calls:** please read the list in `config/scenarios.yaml` ([section 14](#14-changing-the-rules)) and say where the expected outcome is wrong.
 
 ### Items that look clinically risky
 
