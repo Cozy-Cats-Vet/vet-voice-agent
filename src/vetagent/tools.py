@@ -59,6 +59,7 @@ class CallState:
     caller_id_events: list[dict] = field(default_factory=list)  # what the PBX told us, in order
     read_back: set[str] = field(default_factory=set)  # numbers (last 10 digits) spoken back to the caller
     transfer_failed: bool = False  # a transfer to staff was tried on this call and didn't go through
+    new_client_message_ok: bool = False  # after an unanswered transfer, a new client may leave a callback request
     actions: list[dict] = field(default_factory=list)  # everything the agent did, in order, for the call record
     transcript_at: list[float] = field(default_factory=list)  # seconds from call start, one per transcript line
     listen_requested: bool = False  # record_voice_message was called; the session starts listening
@@ -422,6 +423,8 @@ class ToolExecutor:
         if not self.script.sees_species(species):
             raise ToolRefused(self.script.species_refusal(species))
         on_file = self.state.client is not None
+        if not on_file and args.get("new_client"):
+            self._new_client_goes_to_staff()
         if on_file:
             # Staff call back on the number in the client's record; nothing to confirm.
             args = {k: v for k, v in args.items() if k not in ("callback_number", "callback_confirmed")}
@@ -441,6 +444,23 @@ class ToolExecutor:
         if new_client and nc.say:
             return f"{result} This is a new client. Tell them: \"{self.script.fill(nc.say)}\""
         return result + " Tell the caller the team will call or text to confirm a time."
+
+    def _new_client_goes_to_staff(self) -> None:
+        """The clinic's rule: a new client talks to a person while the clinic is open (staff register them and take
+        payment). Raises with what to do instead; returns when a callback request is right (lunch, closed, or the
+        caller chose a message after an unanswered transfer)."""
+        if not self.script.is_open() or self.script.at_lunch() or self.state.new_client_message_ok:
+            return
+        if self.state.transfer_failed:
+            self.state.new_client_message_ok = True
+            raise ToolRefused(
+                "Not recorded yet. Nobody answered the last transfer. Offer to try the team again (say the transfer "
+                "sentence and call transfer_to_staff with urgency routine), or to have the team call them back: if "
+                "they choose the callback, call request_appointment again with the same details.")
+        raise ToolRefused(
+            "Not recorded. New clients talk to a person while the clinic is open, so the team can register them. "
+            "Say \"Okay, I'll connect you with a member of our team now. One moment.\" and call transfer_to_staff "
+            "with urgency routine. Don't offer times or quote fees.")
 
     def _confirm_callback(self, args: dict, tool: str) -> tuple[str, bool]:
         """The callback number to record, once it has been read back to the caller. Raises until then."""

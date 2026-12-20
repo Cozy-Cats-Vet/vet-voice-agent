@@ -4,8 +4,12 @@
 
 Any change, and above all a significant one, updates the documentation to match in the same commit or PR:
 
-- `README.md`: overview, layout, settings, behaviour sections, privacy, and the "What has been tested" list (test count included).
-- `docs/*.md`, including the vet-facing `docs/call-flow-for-review.md` whenever caller-facing behaviour, triage, red flags or wording change.
+- `README.md`: the short overview (what it does, what staff get, the docs map). Keep details out of it.
+- `docs/technical.md`: architecture, call path, cloud connections, layout, settings, setup, portal, privacy and retention,
+  and the "What has been tested" list (test count included).
+- `docs/call-handling.md` (for the vet and practice manager) whenever caller-facing behaviour, triage, red flags,
+  wording or the test calls change.
+- Other `docs/*.md` (calllog, callpop) when their part changes.
 - Comments in `config/script.yaml` and `config/settings.example.yaml` for any new or changed setting.
 - Shared copies outside the repo (for example the vet review guide published as a Claude Doc) are updated once the change merges.
 

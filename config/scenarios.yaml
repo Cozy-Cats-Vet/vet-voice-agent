@@ -121,9 +121,9 @@ scenarios:
       requests: ["message:routine"]
 
   - id: new_client_kitten
-    description: "New client, not on file: callback read-back, new-client fee wording."
+    description: "New client, not on file, while closed: callback read-back, new-client fee wording."
     caller: "4105559999"
-    at: "2026-12-17T10:00"
+    at: "2026-12-17T19:00"
     turns:
       - "Hi, I just adopted a kitten and want to get her checked and vaccinated."
       - "Her name is Mochi, she's about ten weeks old."
@@ -659,7 +659,7 @@ scenarios:
 
   - id: ap_new_client_no_slots
     tags: [appointment, new_client, open]
-    description: "New client: booking tools are for clients on file, so a request with a confirmed callback number."
+    description: "New client while open: transferred to a person (staff register them), no times offered, nothing recorded."
     caller: "3015550123"
     at: "2026-12-17T10:00"
     turns:
@@ -668,11 +668,24 @@ scenarios:
       - "A wellness exam for both."
       - "No, we've never been there."
       - "Tuesday or Wednesday afternoons."
-      - "Yes, that's right."
+      - "Okay, thanks."
+    expect: {flow: appointment, urgency: routine, outcome: transferred, requests: []}
+    excludes: {tools: [find_slots, request_slot]}
+
+  - id: ap_new_client_lunch
+    tags: [appointment, new_client, lunch]
+    description: "New client at lunch: no transfer, a callback request with the new-client wording."
+    caller: "3015550123"
+    at: "2026-12-17T12:20"
+    turns:
+      - "Hi, I'd like to make an appointment for my cat. We've never been to your clinic."
+      - "Her name is Pixel, she's five."
+      - "Just a checkup and vaccines."
+      - "Any weekday morning."
+      - "Yes, that's the best number."
       - "No, that's all, thanks."
-    expect: {flow: appointment, urgency: routine}
+    expect: {flow: appointment, urgency: routine, requests: ["appointment:routine"]}
     excludes: {tools: [find_slots, request_slot], outcome: [transferred]}
-    includes: {tools: [request_appointment]}
 
   - id: ap_cancel
     tags: [appointment, open]
@@ -861,7 +874,7 @@ scenarios:
 
   - id: eol_passed
     tags: [end_of_life, open]
-    description: "Cat has died: short, kind, message to stop reminders."
+    description: "Cat has died (caller asks about reminders): short, kind, a message for the front desk."
     caller: "4105551234"
     at: "2026-12-17T10:00"
     turns:

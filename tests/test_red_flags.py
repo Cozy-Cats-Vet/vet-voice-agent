@@ -64,7 +64,7 @@ MUST_MATCH = {
     "it's been bleeding for twenty minutes": "bleeding",
     "she's struggling having her kittens": "birth",
     "a kitten is stuck": "birth",
-    # Misses listed in docs/call-flow-for-review.md (written before this list was broadened).
+    # Misses listed in docs/call-handling.md (written before this list was broadened).
     "he keeps trying to pee but nothing": "urinary_block",
     "he's crying in the litter box": "urinary_block",
     "she's been vomiting all day": "gi_blood",
