@@ -50,7 +50,8 @@ config/script.yaml          what the agent says and asks: flows, questions, guid
 config/settings.example.yaml SIP, model, speech, NectarVet settings (copy to settings.yaml)
 config/mock_pims.yaml       fake clients/pets for testing without NectarVet
 config/scenarios.yaml       scripted calls for the consistency check (python -m vetagent consistency)
-src/vetagent/sip/agent.py   pjsua2 SIP user agent: registration, answer, audio bridge, blind transfer
+src/vetagent/sip/agent.py   pjsua2 SIP user agent: registration, answer, audio bridge, attended or blind transfer
+src/vetagent/live.py        the agent's current calls, written for the portal's Live page
 src/vetagent/sip/echo.py    no-cloud SIP smoke test (beep, echo, transfer)
 src/vetagent/callerid.py    caller ID from P-Asserted-Identity / Remote-Party-ID / From
 src/vetagent/session.py     one call: STT → safety → Claude → TTS, transfers, hang-up, call records
@@ -98,7 +99,9 @@ pjsua2, the PJSIP Python bindings, isn't on PyPI. The easiest route is Docker: `
 ### PBX (Grandstream UCM or any SIP PBX)
 
 1. Create an extension for the agent, e.g. 6100, allow **PCMU (G.711 μ-law)** only, and set a strong password.
-2. Allow blind transfer (REFER) from that extension, and set `sip.transfer_target` to the front desk or ring group.
+2. Allow transfers (REFER, including REFER with Replaces for attended transfers) from that extension, and set
+   `sip.transfer_target` to the front desk or ring group. See [Transfers to staff](#transfers-to-staff) for the ring
+   group's own timeout.
 3. To take several calls at once, allow concurrent calls on the extension (and set `sip.max_concurrent_calls`).
 4. Run the agent on the same LAN as the PBX. Docker Compose uses host networking so SIP and RTP aren't NATed.
 5. Caller ID: on the agent's extension, turn on sending the caller's identity in **P-Asserted-Identity** or
@@ -223,6 +226,34 @@ Suggested order: `prompt` → `simulate` (tune the script) → `sip-test` agains
   terms.
 
 Have the medical director review the triage lists and red flags before go-live.
+
+## Transfers to staff
+
+By default (`sip.transfer_mode: attended`) the agent never hands a caller to a phone nobody answers:
+
+1. It rings `sip.transfer_target` itself, on a second call, while the caller hears a ringback tone.
+2. If someone answers within `sip.transfer_ring_s` (default 24 s, about four rings), it hands the caller over with
+   REFER and Replaces, and drops out of the call. Staff hear the caller straight away.
+3. If nobody answers in time, the line is busy, or the caller hangs up, the agent stops ringing and stays with the caller.
+   For an ordinary transfer, Claude says the team didn't pick up and offers a message or another try, as many times as
+   the caller wants. Emergencies keep their fixed lines: the website referral outside lunch, an urgent message at lunch.
+
+Set the ring group's own no-answer timeout **longer** than `transfer_ring_s`, and don't let it fail over to voicemail
+or another queue before then: whatever answers the agent's ringing call (a voicemail box included) counts as answered.
+If the PBX refuses the hand-over after someone picked up, the agent hangs up the front desk's leg, logs an error,
+and carries on with the caller as if nobody had answered. `transfer_mode: blind` restores the old behaviour: REFER
+straight away, and the PBX decides what happens if nobody answers.
+
+## Live page
+
+**Live** in the portal's top bar shows the calls the agent has right now: how long each has been connected, the
+caller's number, the client once identified, what is happening now (talking, ringing the front desk, recording a
+voice message) and for how long, and how many times the front desk was tried. It updates every few seconds.
+
+The agent writes this to `live_status_file` (default `logs/live_calls.json`, in the folder the portal already shares)
+on every change and every 10 seconds. The top of the page says whether the agent is running and registered with the
+phone system: "Agent not running" when the file is more than 30 seconds old, and "Not connected to the phone system"
+when registration has dropped (also logged as a warning). Nothing the caller said is written to it.
 
 ## Call records page
 
@@ -742,9 +773,10 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 481 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 486 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
-    transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
+    transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
+    transfer again, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, the website referral in the fallback lines (no hospital name or number), and the startup warning for sample values.
@@ -770,7 +802,8 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
   - **Web page:** the inbox (ordering, read/unread, filters, audio, cross-site and oversized requests, unsafe
     redirects), the calls list, search, filters, paging, actions, recordings, escaping, unsafe file names, the host
     check, records from two calls in the same second, and the Script page (check vs save, invalid YAML, repeated
-    keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save).
+    keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save), and the
+    Live page (the agent's status file, stale or stopped agent, the feed, ringback tone).
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
     consistency runner (scoring, pinned clock, includes/excludes rules, tags, a scripted line ending a voice message, the scenario bank's size and its red
     flags matching the phrase list).
@@ -796,6 +829,11 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 - **SIP against a local Asterisk PBX** (`sip-test` mode): registration, answering, two-way audio (beep and echo), and
   blind transfer to the "front desk" extension. A call from an address outside `sip.allowed_sources` was refused with
   403.
+- **Attended transfer against a local Asterisk 20** (`sip-test` mode, December 2026): the front desk answering (the
+  caller ended up bridged to the desk phone and both agent legs closed), nobody answering (ringing stopped at
+  `transfer_ring_s` and the caller stayed with the agent), a busy desk (486, given up at once), and the caller hanging
+  up while the desk rang (the desk stopped ringing). The live status file showed the call while connected, was empty
+  afterwards, and said "stopped" after Ctrl-C.
 - **Caller ID against the same Asterisk:** direct call, blind transfer (REFER) and attended transfer (REFER with
   Replaces). Updates arrived as P-Asserted-Identity via re-INVITE, and as Remote-Party-ID via re-INVITE or UPDATE; all
   were picked up. With no identity headers, the agent stayed on "internal extension" as intended.

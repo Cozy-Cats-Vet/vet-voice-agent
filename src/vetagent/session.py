@@ -30,6 +30,7 @@ from .pims import Communication, PimsClient
 from .pims.base import normalize_phone
 from .safety import RedFlagDetector
 from .script import Script, _parse_hours
+from .live import RECORDING, RINGING, TALKING, TRANSFERRED, LiveCalls
 from .retention import prune_now_and_then
 from .speech import SAMPLE_RATE, SpeechToText, TextToSpeech
 from .tools import CallState, ToolExecutor, describe_clients
@@ -69,8 +70,11 @@ class CallSession:
         barge_in: bool = True,
         caller_id: CallerId | None = None,
         call_ref: str = "",
+        live: LiveCalls | None = None,
     ):
         self.settings = settings
+        self.live = live  # the portal's Live page (None in simulate and tests)
+        self._transfer_attempts = 0
         self.call_ref = call_ref  # SIP Call-ID, to match this record with the PBX's call records
         self.script = script
         self.pims = pims
@@ -288,6 +292,7 @@ class CallSession:
                 await self._fallback("cant_help")
             if not self.state.end and not self.state.transfer:
                 await self._call_too_long()
+            self._live()  # the caller may have been identified this turn
             if await self._act_on_terminal():
                 return
             if self.state.listen_requested:
@@ -472,6 +477,7 @@ class CallSession:
         self._dict_at_s = self.state.elapsed()
         self._dict_limit = loop.call_later(m.max_seconds, self._end_voice_message, "time limit reached")
         self.state.add_action("voice_message_started")
+        self._live(RECORDING)
         await self._speak_text(m.start_say)
         await self._wait_playback()
         if self._dictating and self._dict_timer is None:  # they haven't started talking over the prompt
@@ -520,6 +526,7 @@ class CallSession:
             self._utterances.put_nowait(VoiceMessageDone(text, reason))
 
     async def _handle_voice_message(self, done: "VoiceMessageDone") -> None:
+        self._live(TALKING)
         if self.detector.check(done.text):
             # Emergencies are handled now, not left in a mailbox; the words stay in the transcript.
             self.state.voice_message, self.state.voice_audio = None, bytearray()
@@ -675,6 +682,15 @@ class CallSession:
         if action == "transfer":
             self.state.transfer = {"reason": f"Possible emergency ({caller_text[:120]})", "urgency": "emergency"}
 
+    def _live(self, status: str | None = None) -> None:
+        """Tell the Live page what this call is doing now (and who the caller is, once known)."""
+        if self.live is None or not self.call_ref:
+            return
+        c = self.state.client
+        self.live.update(self.call_ref, status=status, transfer_attempts=self._transfer_attempts,
+                         caller_number=self.state.caller_number or None,
+                         client_name=f"{c.first_name} {c.last_name}".strip() if c else None)
+
     async def _act_on_terminal(self) -> bool:
         """Carry out a transfer or hang-up the model (or safety net) requested. True if the call is over."""
         if self.state.transfer:
@@ -682,6 +698,8 @@ class CallSession:
             ok = False
             if self.transfer_target:
                 self._handing_off = True
+                self._transfer_attempts += 1
+                self._live(RINGING)
                 try:
                     ok = await self.control.transfer(self.transfer_target)
                 except Exception:
@@ -690,6 +708,7 @@ class CallSession:
                     self._handing_off = False
             self.state.add_action("transfer", target=self.transfer_target, ok=ok,
                                   reason=self.state.transfer.get("reason", ""), urgency=self.state.transfer.get("urgency", ""))
+            self._live(TRANSFERRED if ok else TALKING)
             if ok:
                 self.outcome = f"transferred to staff: {self.state.transfer.get('reason', '')}"
                 await self.finish()
@@ -739,9 +758,14 @@ class CallSession:
                 await self._speak(
                     self.engine.respond(
                         None,
-                        note="The transfer to staff did not go through; nobody is available right now. "
-                        "Tell the caller, and take a message with request details or give the emergency referral "
-                        "if urgent.",
+                        note=("Nobody at the front desk answered the transfer, so the caller is still with you. "
+                              "Tell them briefly that the team didn't pick up, then offer two choices: leave a "
+                              "message for a callback, or try the team again. If they want to try again, say the "
+                              "transfer sentence and call transfer_to_staff again (as many times as they ask). If "
+                              "they'd rather leave a message, take it with the request details."
+                              if self.state.transfer_failed and self._transfer_attempts == 1 else
+                              f"The team still didn't answer (tried {self._transfer_attempts} times). Tell the "
+                              "caller, and again offer to take a message or to try once more."),
                     )
                 )
             except Exception:

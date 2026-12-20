@@ -95,11 +95,12 @@ Ava hands the call to the front desk (one phone extension or ring group, set in 
 
 **When the clinic is closed (after hours or on a holiday), Ava never transfers.** If a caller asks for a person it says: *"Our team has gone home for the day, but I can take a message, and they'll call you back after we open [next opening time]."*
 
-**If nobody picks up** (Ava waits about 15 seconds for the transfer to connect):
+**How a transfer works (changed).** Ava rings the front desk itself while the caller hears ringing, and hands the caller over only once someone picks up. It lets the front desk ring for about 24 seconds (about four rings). If nobody answers in that time, or the line is busy, the caller is still with Ava, never left ringing an empty desk.
+
+**If nobody picks up:**
 - *Emergency during the lunch break:* Ava says *"I'm sorry, I couldn't reach our team right now. I'll take an urgent message, and they'll call you back as soon as possible."* It then takes the message (marked as an emergency, to the medical team, with the cat's name, what is happening and a confirmed callback number) and ends the call. It does not send the caller to an emergency hospital at lunch. If alerts are switched on, an emergency alert goes out.
 - *Emergency* (open hours outside lunch): *"I'm sorry, I couldn't reach our team. Please take your cat to an emergency animal hospital right away. Our website has a list of the ones near us, at cozy cats dot vet slash emergencies. Again, that's cozy cats dot vet slash emergencies."* This sends the caller to an emergency hospital even though the clinic is open. Ava doesn't repeat it unless asked; once the caller says they're going, Ava says a short goodbye and ends the call so they can leave.
-- *Anything else:* Ava tells the caller nobody is available and takes a message (same-day urgency stays same-day).
-- What the phone system itself does with the ringing call during those 15 seconds depends on how the phone system is set up, and should be tested.
+- *Anything else:* Ava says the team didn't pick up and offers two choices: leave a message for a callback, or try the team again. The caller can ask to try again as many times as they like; each try rings the front desk again. A same-day problem stays same-day either way (an urgent message if they choose one).
 
 ## 6. Messages
 
@@ -177,7 +178,9 @@ flowchart TD
     SD -- Open --> TR2[Transfer to front desk]
     SD -- Lunch --> MSGL[Urgent message, callback after lunch]
     SD -- Closed or holiday --> MSGU[Urgent message, callback after opening]
-    TR2 -- Nobody answers --> MSGU
+    TR2 -- Nobody answers in about 24 s --> RT{Caller: message or try again?}
+    RT -- Try again --> TR2
+    RT -- Message --> MSGU
     AP --> REQ[Appointment request or requested time, staff confirm]
     P --> MSG[Message to inbox]
     RX --> MSG
