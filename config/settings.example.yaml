@@ -15,6 +15,9 @@ sip:
                                    # blind: REFER straight away (the PBX decides what happens if nobody answers)
   transfer_ring_s: 24              # attended: how long to ring before giving up (about four rings). Set the ring
                                    # group's own timeout longer, with no voicemail failover before then.
+  transfer_announce: true          # attended: the desk phone shows the caller's name and urgency while it rings
+                                   # (needs the PBX to trust P-Asserted-Identity from this extension), and whoever
+                                   # answers hears one line (who, why) before the caller is connected
   max_concurrent_calls: 4
   log_level: 3                     # pjsip log level, 0-6
   min_external_digits: 10          # shorter caller IDs are PBX extensions (front desk, IVR), not the caller

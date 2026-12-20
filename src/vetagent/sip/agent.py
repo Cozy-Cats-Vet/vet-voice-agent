@@ -30,6 +30,7 @@ from ..session import CallSession
 from ..speech import FRAME_BYTES, FRAME_MS, SAMPLE_RATE
 from ..speech.deepgram import DeepgramSTT, DeepgramTTS
 from .sources import SourceFilter
+from .handoff import identity_header
 from .tones import ringback
 
 log = logging.getLogger(__name__)
@@ -141,8 +142,8 @@ class SipCallControl:
     def __init__(self, call: "AgentCall"):
         self.call = call
 
-    async def transfer(self, target: str) -> bool:
-        return await self.call.transfer(target)
+    async def transfer(self, target: str, announce: bytes = b"", display: str = "", number: str = "") -> bool:
+        return await self.call.transfer(target, announce=announce, display=display, number=number)
 
     async def hangup(self) -> None:
         await asyncio.wrap_future(self.call.agent.main.run(self.call.safe_hangup))
@@ -289,10 +290,10 @@ class AgentCall(pj.Call):
             log.error("session failed to start: %s", fut.exception())
             self.agent.main.run(self.safe_hangup)
 
-    async def transfer(self, target: str) -> bool:
+    async def transfer(self, target: str, announce: bytes = b"", display: str = "", number: str = "") -> bool:
         if self.agent.settings.sip.transfer_mode == "blind":
             return await self._blind_transfer(target)
-        return await self._attended_transfer(target)
+        return await self._attended_transfer(target, announce, display, number)
 
     async def _blind_transfer(self, target: str) -> bool:
         """REFER straight away. True once the PBX reports the transfer went through."""
@@ -312,16 +313,27 @@ class AgentCall(pj.Call):
             await asyncio.wrap_future(self.agent.main.run(self.safe_hangup))
         return ok
 
-    async def _attended_transfer(self, target: str) -> bool:
+    async def _attended_transfer(self, target: str, announce: bytes = b"", display: str = "",
+                                 number: str = "") -> bool:
         """Ring the front desk on a second call while the caller hears ringback. Only when someone answers is the
         caller handed over (REFER with Replaces), so the caller is never left ringing an empty desk. False if nobody
-        answered within transfer_ring_s, the desk was busy, or the hand-over failed: the caller is still with us."""
+        answered within transfer_ring_s, the desk was busy, or the hand-over failed: the caller is still with us.
+
+        `display` and `number` are sent as P-Asserted-Identity on the ringing call, so the desk phone can show who
+        is being transferred (if the PBX trusts the agent's identity headers). `announce` (PCM) is played to whoever
+        answers before the hand-over: one line saying who the caller is and why."""
         a = self.agent
         ring_s = a.settings.sip.transfer_ring_s
         consult = ConsultCall(a, a.account)
+        prm = pj.CallOpParam(True)
+        if display or number:
+            h = pj.SipHeader()
+            h.hName = "P-Asserted-Identity"
+            h.hValue = identity_header(display, number or a.settings.sip.username, a.settings.sip.domain)
+            prm.txOption.headers.append(h)
 
         def dial():
-            consult.makeCall(target, pj.CallOpParam(True))
+            consult.makeCall(target, prm)
 
         try:
             await asyncio.wrap_future(a.main.run(dial))
@@ -354,6 +366,24 @@ class AgentCall(pj.Call):
                 await asyncio.wrap_future(a.main.run(consult.safe_hangup))
                 a.keep_alive(consult)
 
+        if announce:
+            log.info("%s answered: telling them who it is", target)
+            consult.playback.write(announce)
+            deadline = time.monotonic() + 15
+            while (consult.playback.pending_ms() > 0 and not consult.ended and not self._disconnected
+                   and time.monotonic() < deadline):
+                while self.playback.pending_ms() < 300:  # the caller keeps hearing ringback meanwhile
+                    self.playback.write(ringback(played_ms, 100))
+                    played_ms += 100
+                await asyncio.sleep(0.05)
+            self.playback.clear()
+            if consult.ended or self._disconnected:
+                log.info("the transfer ended during the introduction (%s)",
+                         "caller hung up" if self._disconnected else f"desk hung up: {consult.end_reason}")
+                await asyncio.wrap_future(a.main.run(consult.safe_hangup))
+                a.keep_alive(consult)
+                return False
+            await asyncio.sleep(0.3)  # let the last words leave before the line is handed over
         log.info("%s answered: handing the caller over", target)
         loop = asyncio.get_running_loop()
         self._xfer_future = loop.create_future()
@@ -397,6 +427,8 @@ class ConsultCall(pj.Call):
         self.answered = False
         self.ended = False
         self.end_reason = ""
+        self.playback = PlaybackBuffer()  # the introduction the desk hears once they answer
+        self.bridge: MediaBridge | None = None
 
     def onCallState(self, prm):
         info = self.getInfo()
@@ -407,7 +439,11 @@ class ConsultCall(pj.Call):
             self.end_reason = f"{info.lastStatusCode} {info.lastReason}".strip()
 
     def onCallMediaState(self, prm):
-        pass  # nothing to play to the front desk; the caller takes over the line
+        info = self.getInfo()
+        for mi in info.media:
+            if mi.type == pj.PJMEDIA_TYPE_AUDIO and mi.status == pj.PJSUA_CALL_MEDIA_ACTIVE and self.bridge is None:
+                self.bridge = MediaBridge(lambda pcm: None, self.playback)  # we only talk; the desk isn't heard
+                self.bridge.startTransmit(self.getAudioMedia(mi.index))
 
     def safe_hangup(self) -> None:
         if not self.ended:
@@ -418,6 +454,7 @@ class ConsultCall(pj.Call):
 
 
 _DTMF_IS_UPDATE = getattr(pj, "PJMEDIA_STREAM_DTMF_IS_UPDATE", 1)
+
 
 
 def _set_if_pending(fut: asyncio.Future, value) -> None:

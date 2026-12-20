@@ -30,6 +30,7 @@ from .pims import Communication, PimsClient
 from .pims.base import normalize_phone
 from .safety import RedFlagDetector
 from .script import Script, _parse_hours
+from .sip.handoff import desk_display, introduction
 from .live import RECORDING, RINGING, TALKING, TRANSFERRED, LiveCalls
 from .retention import prune_now_and_then
 from .speech import SAMPLE_RATE, SpeechToText, TextToSpeech
@@ -48,7 +49,7 @@ class AudioSink(Protocol):
 
 
 class CallControl(Protocol):
-    async def transfer(self, target: str) -> bool: ...
+    async def transfer(self, target: str, announce: bytes = b"", display: str = "", number: str = "") -> bool: ...
 
     async def hangup(self) -> None: ...
 
@@ -684,6 +685,29 @@ class CallSession:
         if action == "transfer":
             self.state.transfer = {"reason": f"Possible emergency ({caller_text[:120]})", "urgency": "emergency"}
 
+    async def _handoff_details(self) -> dict:
+        """For an attended transfer: what the desk phone shows while it rings, and the line staff hear when they
+        answer (synthesized now, so there's no pause once they pick up). Empty when turned off or on failure."""
+        sip = self.settings.sip
+        if sip is None or sip.transfer_mode != "attended" or not sip.transfer_announce:
+            return {}
+        c = self.state.client
+        name = f"{c.first_name} {c.last_name}".strip() if c else ""
+        urgency = self.state.transfer.get("urgency") or self.state.urgency
+        agent = self.script.clinic.agent_name
+        details = {"display": desk_display(agent, name, self.state.caller_number, urgency),
+                   "number": self.state.caller_number}
+        text = introduction(agent, name, urgency, self.state.transfer.get("reason", ""))
+        try:
+            pcm = bytearray()
+            async for chunk in self.tts.synthesize(text):
+                pcm += chunk
+            details["announce"] = bytes(pcm)
+        except Exception:
+            log.exception("could not prepare the transfer introduction; transferring without it")
+        self.state.add_action("transfer_introduction", text=text, display=details["display"])
+        return details
+
     def _live(self, status: str | None = None) -> None:
         """Tell the Live page what this call is doing now (and who the caller is, once known)."""
         if self.live is None or not self.call_ref:
@@ -704,7 +728,7 @@ class CallSession:
                 self._transfer_attempts += 1
                 self._live(RINGING)
                 try:
-                    ok = await self.control.transfer(self.transfer_target)
+                    ok = await self.control.transfer(self.transfer_target, **(await self._handoff_details()))
                 except Exception:
                     log.exception("transfer failed")
                 finally:

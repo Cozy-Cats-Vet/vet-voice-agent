@@ -55,10 +55,12 @@ class FakeControl:
     def __init__(self, transfer_ok=True):
         self.transfer_ok = transfer_ok  # True/False, or a list: one result per attempt
         self.transfers = []
+        self.handoffs = []
         self.hung_up = False
 
-    async def transfer(self, target):
+    async def transfer(self, target, announce=b"", display="", number=""):
         self.transfers.append(target)
+        self.handoffs.append({"announce": announce, "display": display, "number": number})
         if isinstance(self.transfer_ok, list):
             return self.transfer_ok.pop(0)
         return self.transfer_ok
@@ -350,3 +352,26 @@ async def test_live_page_shows_an_emergency_at_once(settings, script, pims, fake
     calls = read_status(tmp_path / "live.json")["calls"]
     assert calls[0]["urgency"] == "emergency" and calls[0]["red_flags"] == 1
     assert session.state.urgency == "emergency"
+
+
+async def test_desk_hears_who_is_being_transferred(settings, script, pims, fake_claude_factory, monkeypatch):
+    """Attended transfer: the desk phone shows the client and urgency, and staff hear one line before the caller."""
+    monkeypatch.setattr(type(script), "is_open", lambda self, at=None: True)
+    claude = fake_claude_factory([
+        message(text_block("Since Miso should be seen today, I'll connect you with our team now. One moment."),
+                tool_block("transfer_to_staff", {"reason": "Miso vomiting since this morning", "urgency": "same_day"})),
+    ])
+    from vetagent.config import SipSettings
+
+    settings.sip = SipSettings(registrar="pbx", domain="pbx", username="6100", transfer_target="sip:6000@pbx")
+    session, stt, tts, control = make_session(settings, script, pims, claude)
+    await session.start()
+    await say(stt, "Miso keeps throwing up")
+    await asyncio.sleep(0.1)
+    [h] = control.handoffs
+    agent = script.clinic.agent_name
+    assert h["display"] == f"{agent}: Dana Morales, same day" and h["number"] == "4105550142"
+    assert h["announce"]  # synthesized before ringing
+    intro = next(a for a in session.state.actions if a["kind"] == "transfer_introduction")["text"]
+    assert intro == (f"Hi, it's {agent} with a transfer: Dana Morales, same day. Miso vomiting since this morning. "
+                     "Connecting you now.")

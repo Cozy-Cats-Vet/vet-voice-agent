@@ -231,12 +231,21 @@ Have the medical director review the triage lists and red flags before go-live.
 
 By default (`sip.transfer_mode: attended`) the agent never hands a caller to a phone nobody answers:
 
-1. It rings `sip.transfer_target` itself, on a second call, while the caller hears a ringback tone.
-2. If someone answers within `sip.transfer_ring_s` (default 24 s, about four rings), it hands the caller over with
-   REFER and Replaces, and drops out of the call. Staff hear the caller straight away.
+1. It rings `sip.transfer_target` itself, on a second call, while the caller hears a ringback tone. With several
+   callers on the agent, staff can tell which one is coming: the desk phone shows the caller's name (or number) and
+   urgency while it rings, for example "Ava: Dana Morales, same day", with the caller's number.
+2. If someone answers within `sip.transfer_ring_s` (default 24 s, about four rings), they first hear one line, for
+   example "Hi, it's Ava with a transfer: Dana Morales, same day. Miso vomiting since this morning. Connecting you
+   now." The caller keeps hearing ringback meanwhile. Then the agent hands the caller over with REFER and Replaces and
+   drops out of the call. The line is synthesized before the desk rings, so there's no pause when they pick up.
 3. If nobody answers in time, the line is busy, or the caller hangs up, the agent stops ringing and stays with the caller.
    For an ordinary transfer, Claude says the team didn't pick up and offers a message or another try, as many times as
    the caller wants. Emergencies keep their fixed lines: the website referral outside lunch, an urgent message at lunch.
+
+The name on the desk phone is sent as P-Asserted-Identity on the agent's ringing call, so the PBX has to trust
+identity headers from the agent's extension (on Asterisk: `trust_id_inbound=yes`; on the UCM, check the
+extension's caller ID or PAI trust options). Without that the phone shows the agent's extension, but staff still hear
+the introduction. `sip.transfer_announce: false` turns both off.
 
 Set the ring group's own no-answer timeout **longer** than `transfer_ring_s`, and don't let it fail over to voicemail
 or another queue before then: whatever answers the agent's ringing call (a voicemail box included) counts as answered.
@@ -774,10 +783,10 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 487 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 490 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
-    transfer again, the transfer/hang-up race.
+    transfer again, what the desk sees and hears about the caller being transferred, the transfer/hang-up race.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, the website referral in the fallback lines (no hospital name or number), and the startup warning for sample values.
@@ -833,7 +842,9 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 - **Attended transfer against a local Asterisk 20** (`sip-test` mode, December 2026): the front desk answering (the
   caller ended up bridged to the desk phone and both agent legs closed), nobody answering (ringing stopped at
   `transfer_ring_s` and the caller stayed with the agent), a busy desk (486, given up at once), and the caller hanging
-  up while the desk rang (the desk stopped ringing). The live status file showed the call while connected, was empty
+  up while the desk rang (the desk stopped ringing). With `trust_id_inbound=yes` the desk phone showed
+  `"Ava: Dana Morales, same day" <sip:4105550142@…>` while ringing, and a recording at the desk had the 2 s
+  introduction right after answering, then the caller. The live status file showed the call while connected, was empty
   afterwards, and said "stopped" after Ctrl-C.
 - **Caller ID against the same Asterisk:** direct call, blind transfer (REFER) and attended transfer (REFER with
   Replaces). Updates arrived as P-Asserted-Identity via re-INVITE, and as Remote-Party-ID via re-INVITE or UPDATE; all

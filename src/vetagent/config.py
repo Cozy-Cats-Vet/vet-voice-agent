@@ -27,6 +27,9 @@ class SipSettings(BaseModel):
     # away, and the phone system decides what happens if nobody answers.
     transfer_mode: Literal["attended", "blind"] = "attended"
     transfer_ring_s: float = 24.0  # about four rings (US ring cycle: 2 s on, 4 s off)
+    # attended: the desk phone shows the caller's name, number and urgency while it rings (P-Asserted-Identity),
+    # and whoever answers first hears one line (who, why) before the caller is connected.
+    transfer_announce: bool = True
     max_concurrent_calls: int = 4
     log_level: int = 3
     # Caller IDs shorter than this are internal extensions (front desk, IVR), not the caller's phone.
