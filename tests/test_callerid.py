@@ -357,8 +357,14 @@ APPT = {"patient_name": "Mochi", "species": "cat", "visit_type": "wellness exam"
         "preferred_times": "weekday mornings", "notes": "new kitten"}
 
 
-async def test_new_client_request_reads_back_and_explains_fees(script, pims):
-    ex, state = executor(script, pims, caller="4105559999")  # not in the mock records
+@pytest.fixture
+def closed(script, monkeypatch):
+    monkeypatch.setattr(type(script), "is_open", lambda self, at=None: False)
+    return script
+
+
+async def test_new_client_request_reads_back_and_explains_fees(closed, pims):
+    ex, state = executor(closed, pims, caller="4105559999")  # not in the mock records
     text, err = await ex.run("request_appointment", {**APPT, "new_client": True, "callback_number": ""})
     assert err and state.requests == []
     assert "Is four one zero, five five five, nine nine nine nine the best number to reach you?" in text
@@ -371,6 +377,32 @@ async def test_new_client_request_reads_back_and_explains_fees(script, pims):
     assert "registration fee" in text and "48 hours" in text and "isn't refundable" in text
 
 
+async def test_new_client_goes_to_a_person_while_open(script, pims, monkeypatch):
+    """The clinic's rule: new clients are transferred while open (not at lunch), a callback request otherwise."""
+    monkeypatch.setattr(type(script), "is_open", lambda self, at=None: True)
+    ex, state = executor(script, pims, caller="4105559999")
+    text, err = await ex.run("request_appointment", {**APPT, "new_client": True, "callback_number": ""})
+    assert err and "transfer_to_staff" in text and "urgency routine" in text and state.requests == []
+    # Nobody answered: offer another try or a callback; on the caller's choice the request is recorded.
+    state.transfer_failed = True
+    text, err = await ex.run("request_appointment", {**APPT, "new_client": True, "callback_number": ""})
+    assert err and "Offer to try the team again" in text and state.requests == []
+    await ex.run("request_appointment", {**APPT, "new_client": True, "callback_number": ""})  # read-back
+    text, err = await ex.run("request_appointment",
+                             {**APPT, "new_client": True, "callback_number": "", "callback_confirmed": True})
+    assert not err and state.requests[0]["new_client"] and "registration fee" in text
+
+
+async def test_new_client_at_lunch_leaves_a_callback_request(clinic_script, pims, monkeypatch):
+    monkeypatch.setattr(type(clinic_script), "is_open", lambda self, at=None: True)
+    monkeypatch.setattr(type(clinic_script), "at_lunch", lambda self, at=None: True)
+    ex, state = executor(clinic_script, pims, caller="4105559999")
+    await ex.run("request_appointment", {**APPT, "new_client": True, "callback_number": ""})  # read-back
+    text, err = await ex.run("request_appointment",
+                             {**APPT, "new_client": True, "callback_number": "", "callback_confirmed": True})
+    assert not err and state.requests and "registration fee" in text
+
+
 async def test_unmatched_returning_client_reads_back_without_fee_talk(script, pims):
     ex, state = executor(script, pims, caller="4105559999")
     await ex.run("request_appointment", {**APPT, "new_client": False, "callback_number": "443-555-0101"})
@@ -380,8 +412,8 @@ async def test_unmatched_returning_client_reads_back_without_fee_talk(script, pi
     assert "registration" not in text
 
 
-async def test_not_on_file_without_any_number_asks_for_one(script, pims):
-    ex, state = executor(script, pims, caller="6000")
+async def test_not_on_file_without_any_number_asks_for_one(closed, pims):
+    ex, state = executor(closed, pims, caller="6000")
     state.caller_internal = True  # desk extension: no usable caller ID
     text, err = await ex.run("request_appointment", {**APPT, "new_client": True, "callback_number": ""})
     assert err and "Ask for one" in text and state.requests == []

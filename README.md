@@ -15,7 +15,7 @@ Ava answers as an ordinary extension on the clinic's phone system (a Grandstream
   refill, or a general question, and asks that type's questions one at a time;
 - decides urgency from the clinic's triage lists, and watches every sentence for emergencies with a fixed list of
   emergency phrases, an optional second AI check, and its own judgement;
-- transfers emergencies, same-day problems, cancellations and anyone who asks for a person to the front desk while the
+- transfers emergencies, same-day problems, cancellations, new clients and anyone who asks for a person to the front desk while the
   clinic is open. It rings the desk itself and hands the caller over only once someone answers, telling them who is
   coming. If nobody answers, the caller can leave a message or try again;
 - after hours, on holidays and at lunch, follows the clinic's rules: emergency hospital referral when closed (never at

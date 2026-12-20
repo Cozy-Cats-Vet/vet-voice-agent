@@ -234,7 +234,11 @@ flows:
         ask: "What kind of visit do you need?"
       - id: "new_client"
         ask: "Have you been to our clinic before?"
-        guidance: "Skip if the caller was found in the records."
+        guidance: >-
+          Skip if the caller was found in the records. A new client talks to a person while the clinic is open (not
+          at lunch): say the transfer sentence and transfer_to_staff with urgency routine, without asking more. At
+          lunch or when closed, finish the questions and record a callback request (request_appointment with
+          new_client true).
       - id: "preferred_times"
         ask: "What days and times work best for you?"
         guidance: "Mention the clinic hours if they pick a time when the clinic is closed."
@@ -461,6 +465,8 @@ booking:
       species: ["cat"]
 
 # New clients: staff call each one to register them and take payment before the visit.
+# New clients are transferred to staff while the clinic is open (not at lunch), enforced in code; at lunch, when
+# closed, or if nobody answers and the caller chooses a callback, the request is recorded and Ava says this.
 new_clients:
   say: >-
     Since you're new to us, someone from our team will give you a call to get you registered and confirm the

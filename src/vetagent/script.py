@@ -633,7 +633,8 @@ class Script(BaseModel):
             lines = []
             if nc.say:
                 lines.append(
-                    "When a new client's appointment request is recorded, the request_appointment result gives you "
+                    "New clients talk to a person while the clinic is open (not at lunch): transfer them. At lunch or "
+                    "when closed, their callback request is recorded and the request_appointment result gives you "
                     f"this to tell them (say it naturally, in your own voice): \"{self.fill(nc.say)}\""
                 )
             fees = []

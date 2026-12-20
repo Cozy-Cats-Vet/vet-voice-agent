@@ -795,11 +795,11 @@ goes to `logs/consistency/`. The command exits non-zero if any scenario varied o
 default), or only when one missed a check (`--fail-on expected`, for automated runs where harmless differences such as
 the number of tool calls shouldn't fail the build).
 
-`config/scenarios.yaml` holds 63 scenarios, tagged so a group can be run alone (`--tag`): emergencies the phrase list
+`config/scenarios.yaml` holds 64 scenarios, tagged so a group can be run alone (`--tag`): emergencies the phrase list
 catches (open, closed, lunch, Christmas, a failed transfer, a failed transfer at lunch, a caller asking which hospital, a routine call that turns into one), emergencies only
 Claude or Clef can catch (`model_only`), calm answers that must not become emergencies ("no blood", past history,
 good news), same-day problems in every clinic state (open, lunch, Saturday, just after closing, Christmas, a transfer
-nobody answers), routine problems, booking and appointment requests (surgery, a new client), cancelling or rescheduling (open, lunch, closed), messages
+nobody answers), routine problems, booking and appointment requests (surgery, a new client open, at lunch and closed), cancelling or rescheduling (open, lunch, closed), messages
 (records, billing, a withheld number, a pet sitter, two reasons in one call), general questions, asking for a person
 (open, lunch, closed), end of life, and cats only. Only list what the clinic has decided is correct.
 
@@ -854,7 +854,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 501 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 503 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
     transfer again, what the desk sees and hears about the caller being transferred, the transfer/hang-up race.
@@ -874,7 +874,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
     spoken prompt, read-back, too-short prompt, barge-in), callback read-back (including Claude's own read-back,
     required fields, and a repeated refusal).
   - **Records and privacy:** lookups (phone, or last name with cat's name; a name alone refused; shared numbers name
-    nobody), hidden record fields, new-client wording, the cats-only rules, record retention (every file of an old call by its
+    nobody), hidden record fields, new clients (transferred while open; a callback request at lunch, when closed, or after an unanswered transfer) and their wording, the cats-only rules, record retention (every file of an old call by its
     start time, inbox read marks, the portal's nightly run and its time across a daylight-saving change, overwriting deleted staff-call text).
   - **Booking:** every safeguard, nearest times when nothing matches, a repeated search, a third search in one turn, and the NectarVet slot and request calls.
   - **Messages:** words and recording attached, ending by phrase, #, pause or silence, hang-ups, emergency words during

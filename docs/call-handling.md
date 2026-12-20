@@ -12,7 +12,7 @@ page (see [Changing the rules](#14-changing-the-rules)).
 | File | What it holds |
 |---|---|
 | [`config/script.yaml`](../config/script.yaml) | The call script: clinic details and hours, holidays and lunch break, greeting, rules, decision rules, fixed phrases, example calls, the call types and their questions, triage lists, emergency phrases, emergency wording, booking rules, new-client wording, mailboxes and callback promises, keypad wording, call time limits |
-| [`config/scenarios.yaml`](../config/scenarios.yaml) | 63 test calls, each with the outcome the clinic considers correct |
+| [`config/scenarios.yaml`](../config/scenarios.yaml) | 64 test calls, each with the outcome the clinic considers correct |
 | [`config/settings.example.yaml`](../config/settings.example.yaml) | Settings that change call handling: the second emergency check (`clef`), how transfers ring the front desk (`sip.transfer_mode`, `transfer_ring_s`, `transfer_announce`), alerts (`alerts`), after-call review (`review`), how long records are kept (`keep_call_records_days`) |
 | [`config/mock_pims.yaml`](../config/mock_pims.yaml) | The test clients and cats used in test calls |
 | [`tests/test_red_flags.py`](../tests/test_red_flags.py) | Emergency phrasings that must, and calm answers that must not, set off the emergency response |
@@ -161,12 +161,17 @@ All checks run again when the time is requested, so an emergency mentioned after
 request.
 
 ### New clients
-Staff call every new client to register them and take payment, so Ava doesn't confirm a time for them. New clients are
-told (`new_clients.say`) that someone will call to register them and confirm the appointment, that there is a one-time
-registration fee and the appointment is prepaid, and that the appointment charge is refunded only if they cancel more
-than 48 hours ahead (the registration fee isn't refundable). No amounts are quoted (none are filled in:
-`new_clients.registration_fee`, `appointment_prepayment`) and Ava never takes card details. The note in NectarVet
-starts with "ACTION: NEW CLIENT - call <number> to register…" so it stands out to staff.
+New clients talk to a person while the clinic is open, so the team can register them. Once the caller says they've
+never been to the clinic, Ava says *"Okay, I'll connect you with a member of our team now. One moment."* and transfers
+the call (this is enforced in code: the request is refused while open). At lunch, after hours, on holidays, or if
+nobody answers the transfer and the caller chooses a callback, Ava records a callback request instead, reads the
+number back, and tells them (`new_clients.say`) that someone will call to register them and confirm the appointment,
+that there is a one-time registration fee and the appointment is prepaid, and that the appointment charge is refunded
+only if they cancel more than 48 hours ahead (the registration fee isn't refundable). Ava never offers times to a new
+client, quotes no amounts (none are filled in: `new_clients.registration_fee`, `appointment_prepayment`) and never
+takes card details. The note in NectarVet starts with "ACTION: NEW CLIENT - call <number> to register…" so it stands
+out to staff. Checked by the `ap_new_client_no_slots` (open), `ap_new_client_lunch` and `new_client_kitten` (closed)
+test calls.
 
 ### Prescription refill
 *Used when* the caller needs more of a medication or prescription food.
@@ -257,6 +262,7 @@ Ava hands the call to the front desk (one phone extension or ring group, set in 
 - **a same-day problem** is identified while open (not at lunch);
 - **the caller asks for a person** while open (not at lunch);
 - **the caller wants to cancel or reschedule** an appointment while open (not at lunch);
+- **a new client** wants an appointment while open (not at lunch), so the team can register them;
 - **Ava can't help** or has a technical problem while open (not at lunch).
 
 **When the clinic is closed (after hours or on a holiday), Ava never transfers.** If a caller asks for a person it
@@ -518,11 +524,11 @@ versions. Changes apply from the next call. The parts:
 - `keypad`, `call_limits`, `fallbacks`: [section 3](#3-what-ava-asks-callers) and [section 10](#10-when-things-go-wrong).
 - `staff_calls`: what the AI looks for when summarizing calls staff answered (not used by Ava).
 
-**Test after a significant change.** The 63 test calls in [`config/scenarios.yaml`](../config/scenarios.yaml) are
+**Test after a significant change.** The 64 test calls in [`config/scenarios.yaml`](../config/scenarios.yaml) are
 replayed through the real AI with `python -m vetagent consistency --runs 3` (or `--tag emergency` for one group), at
 about $5 to $6 for the full set. They cover emergencies the phrase list catches (open, closed, lunch, Christmas, a failed
 transfer), emergencies only the AI can catch, calm answers that must not become emergencies, same-day problems at every
-time of day, routine problems, booking, cancelling and rescheduling, messages, general questions, asking for a person,
+time of day, routine problems, booking, new clients (open, lunch, closed), cancelling and rescheduling, messages, general questions, asking for a person,
 end of life, and cats only. Only list what the clinic has decided is correct. See
 [technical.md](technical.md#consistency-check) for how to run and read them.
 
