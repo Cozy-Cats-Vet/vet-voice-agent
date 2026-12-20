@@ -80,6 +80,14 @@ MUST_MATCH = {
     # Owner-given human pain medicine (added with the scenario test bank, Dec 2026).
     "I gave her a Tylenol last night": "toxin",
     "I gave him half an Advil": "toxin",
+    # Found by the pre-merge review (Dec 2026): "not breathing" said other ways, and collapse phrased with "not".
+    "he is no longer breathing": "breathing",
+    "he doesn't seem to be breathing": "breathing",
+    "I don't think he's breathing": "breathing",
+    "my cat is not able to stand": "collapse",
+    "he's not responding": "collapse",
+    "she's not conscious": "collapse",
+    "he's not waking up": "collapse",
 }
 
 MUST_NOT_MATCH = [
@@ -112,6 +120,8 @@ MUST_NOT_MATCH = [
     "he threw up and I didn't see blood",
     "I never gave her any Tylenol",
     "the vet gave us gabapentin for her",
+    "he's not responding to the antibiotics",
+    "she's doing better and is able to stand now",
 ]
 
 

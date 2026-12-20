@@ -353,6 +353,19 @@ def test_tagged_names_and_host_check(web_settings, folder):
     assert TestClient(create_app(web_settings, TZ), base_url="http://evil.example").get("/").status_code == 400
 
 
+def test_empty_allowed_hosts_warns(web_settings, caplog):
+    """The page changes things (script, corrections, read marks) and has no sign-in, so an empty host list is
+    warned about whatever else is on, not only with call pop or staff calls."""
+    with caplog.at_level("WARNING", logger="vetagent.web"):
+        create_app(web_settings, TZ)
+    assert "web.allowed_hosts is empty" in caplog.text
+    caplog.clear()
+    web_settings.web.allowed_hosts = ["calls.clinic.example"]
+    with caplog.at_level("WARNING", logger="vetagent.web"):
+        create_app(web_settings, TZ)
+    assert "allowed_hosts" not in caplog.text
+
+
 def test_mark_refuses_oversized_body_before_reading(client):
     r = client.post("/messages/mark", content=b"id=x", headers={"content-length": "999999",
                     "content-type": "application/x-www-form-urlencoded"})

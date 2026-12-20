@@ -54,9 +54,12 @@ def test_emergency_without_response_or_transfer():
 
 
 def test_emergency_while_open_with_no_transfer_attempt():
-    f = code_findings(record(urgency="emergency", red_flags=["toxin"],
-                             actions=[{"kind": "emergency_response", "clinic_open": True, "action": "transfer"}]))
+    acts = [{"kind": "emergency_response", "clinic_open": True, "action": "transfer"}]
+    f = code_findings(record(urgency="emergency", red_flags=["toxin"], actions=acts, outcome="Assistant ended the call"))
     assert ("high", "Emergencies are transferred while the clinic is open") in rules(f)
+    # The caller hung up during the emergency line, before the transfer could start: nothing the agent did wrong.
+    f = code_findings(record(urgency="emergency", red_flags=["toxin"], actions=acts, outcome="caller hung up"))
+    assert ("high", "Emergencies are transferred while the clinic is open") not in rules(f)
 
 
 def test_repeated_refusals_and_unfinished_calls():

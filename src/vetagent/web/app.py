@@ -409,10 +409,12 @@ def create_app(settings: Settings, tz: ZoneInfo, messages: Messages | None = Non
             if reviewer is not None:
                 await reviewer.stop()
 
-    if (callpop is not None or calllog is not None) and not settings.web.allowed_hosts:
+    if not settings.web.allowed_hosts:
+        # The page has no sign-in and shows transcripts; it also changes things (script edits, corrections, read
+        # marks). Without a Host check, a site that rebinds its DNS name to the proxy can read and post through a
+        # clinic browser.
         logging.getLogger("vetagent.web").warning(
-            "web.allowed_hosts is empty while call pop or staff calls are on: set it to the portal's own name "
-            "(see README, Access)")
+            "web.allowed_hosts is empty: set it to the portal's own name (see README, Access)")
     middleware = [Middleware(SecurityHeadersMiddleware)]
     if settings.web.allowed_hosts:  # refuse requests for other host names (DNS rebinding, stray proxies)
         middleware.insert(0, Middleware(TrustedHostMiddleware, allowed_hosts=settings.web.allowed_hosts))

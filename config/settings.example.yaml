@@ -46,6 +46,7 @@ clef:
   hold_reply_ms: 600               # hold the reply's first sentence this long for the check
   timeout_s: 3                     # after this the check is dropped; phrases and Claude still apply
   context_lines: 6                 # transcript lines sent with each check
+  # api_base: "https://api.cloudflare.com/client/v4"   # rarely changed
 
 stt:
   provider: "deepgram"
@@ -96,6 +97,7 @@ web:
   inbox_db: "logs/inbox.sqlite"     # read/unread state of messages
   public_url: ""                    # e.g. "https://calls.yourclinic.example" (the proxy address); used in alert links
   allowed_hosts: []                 # e.g. ["calls.yourclinic.example", "127.0.0.1"]; empty = any Host header
+                                    # (the portal warns at start-up while empty; set it before go-live)
   script_editor: true               # the Script page edits script.yaml (no sign-in: limit /admin at the proxy if needed)
   script_history_dir: "config/script-history"   # a copy of the previous script is kept on every save
   # Optional link to each call in the phone system (recording / PBX transcript). Leave blank until configured.
