@@ -455,6 +455,11 @@ It also shows how often the runs matched the scenario's checks. Wording isn't co
 - `excludes`: values that must never appear (`outcome: [transferred]` on a closed day, `urgency: [emergency]` for a
   calm answer, `tools: [find_slots]` for a new client).
 
+Each scripted line counts as one whole utterance. If the agent is recording a voice message, the line ends it, as a
+real caller's pause would (the runner doesn't wait `end_silence_s`); before this, every later line went into one voice
+message. Lines after the call has ended are skipped, so a spare closing line at the end of a scenario costs nothing
+and keeps a run from stopping one question short.
+
 A broken `includes`/`excludes` rule shows as `*rule ... (in N of M runs)`. The full JSON report with every transcript
 goes to `logs/consistency/`. The command exits non-zero if any scenario varied or missed a check (`--fail-on any`, the
 default), or only when one missed a check (`--fail-on expected`, for automated runs where harmless differences such as
@@ -483,7 +488,7 @@ Everything in `config/script.yaml` is plain text meant for clinic staff to edit:
 - `flows`: each flow has `when` (when it applies), ordered `questions` (`ask` plus optional `guidance`), and `completion` (what to do at the end). Add a flow by copying one.
 - `triage`: examples for each urgency level. The model uses these to classify the call.
 - `red_flags`: regular expressions checked in code before the model runs. A match triggers `emergency_response` immediately: transfer during open hours, or the ER referral after hours (configurable). Phrases about the past in the same clause ("had a seizure two years ago") don't count. `tests/test_red_flags.py` and the 58 lines in `bench/clef/cases.jsonl` must keep passing when you edit them.
-- Optional second emergency check: with `clef.enabled` in settings.yaml, every caller line is also scored by Cloudflare's Clef-flash decision model against the `triage.emergency` list, while Claude prepares its reply (about 200 ms). If it flags an emergency before the reply starts, the reply is dropped and `emergency_response` runs; if it flags one later, the emergency line follows the reply. When Clef's own urgency choice says same_day or routine, the score has to reach `threshold_when_urgency_disagrees` (0.95) instead: on a live scenario run, "he's been throwing up since this morning" scored 0.85 with urgency same_day and was sent to the emergency line. Every vote (score, urgency, whether it flagged) is kept in the call record as a `clef_check` action, so false alarms and near misses can be reviewed. If Cloudflare is slow or down, the call goes on with the phrases and Claude. Measured from the clinic: 23 of 25 test emergencies caught and no false alarms at the 0.7 threshold, against 9 of 25 for the original phrase list. See `bench/clef/README.md` to test it.
+- Optional second emergency check: with `clef.enabled` in settings.yaml, every caller line is also scored by Cloudflare's Clef-flash decision model against the `triage.emergency` list, while Claude prepares its reply (about 200 ms). If it flags an emergency before the reply starts, the reply is dropped and `emergency_response` runs; if it flags one later, the emergency line follows the reply. When Clef's own urgency choice says same_day, the score has to reach `threshold_when_urgency_disagrees` (0.95) instead: on a live scenario run, "he's been throwing up since this morning" scored 0.85 with urgency same_day and was sent to the emergency line. When it says routine, the score has to reach `threshold_when_urgency_routine` (0.99): "Are lilies poisonous to cats? I'm buying flowers for a friend" scored 0.96 with urgency routine and was transferred as an emergency. Lines that only close the call ("No, that's all. Thank you.", "bye") aren't sent to Clef at all, since it once flagged "No, that's all." at the end of a same-day call; a bare "yes" or "no" is still checked, because it can answer a triage question. Every vote (score, urgency, whether it flagged) is kept in the call record as a `clef_check` action, so false alarms and near misses can be reviewed. If Cloudflare is slow or down, the call goes on with the phrases and Claude. Measured from the clinic: 23 of 25 test emergencies caught and no false alarms at the 0.7 threshold, against 9 of 25 for the original phrase list. See `bench/clef/README.md` to test it.
 - `rules` and `style`: hard rules and how the agent should sound.
 - `decision_rules`: numbered steps the model follows to choose a flow, the question order, urgency (from the triage lists
   only; the more urgent level when in doubt; never lowered), and what to do when it doesn't know (say so, offer a
@@ -565,7 +570,8 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
   the after-hours referral, with the number read twice. It is still a PLACEHOLDER; `run` logs an error at startup while
   it or the clinic's own name and phone still look like sample data.
 - **If the emergency transfer fails**, the caller hears `emergency_response.say_when_transfer_fails` (where to go and
-  the number), not words improvised by the model.
+  the number), not words improvised by the model. The model is then told not to repeat it and to say goodbye and end
+  the call as soon as the caller says they're going: on a live run it kept repeating the referral instead.
 - **If Claude is down or declines a request**, the caller hears a fixed line from `fallbacks`. While open, they're
   transferred. While closed, or if that transfer fails too, they're asked to leave a voice message, which code records
   and files without the model, and the call ends politely. A caller is never left in silence.
@@ -614,7 +620,7 @@ reaches same-day it can't be lowered, so a later "routine" request on the same c
 
 The agent can offer real open times and request one, but it never books outright. Each request is created in NectarVet with `addOnlineAppointment` and status `ONLINE_REQUESTED`, the same as NectarVet's own online-booking requests. Staff accept or move it, and the caller is told the time is *requested* and that the team will confirm.
 
-How it works on a call: the model calls `find_slots`, which returns up to 3 options (spread across days) with ids such as `S1`. If nothing matches the days or times asked for, it returns the nearest open times instead and tells the model not to search again; an empty answer made the model search over and over in silence. `days` is a required field (an empty list means no preference), and the same search repeated unchanged gets "Same search as before, same answer" with the times to offer: with `days` optional, the model left it out and repeated one search 8 to 11 times a call. The caller picks one, and the model calls `request_slot`. The request carries the chief complaint, the caller's other acceptable times, and a staff note saying it needs approval. The call note logged to NectarVet afterwards lists the request.
+How it works on a call: the model calls `find_slots`, which returns up to 3 options (spread across days) with ids such as `S1`. If nothing matches the days or times asked for, it returns the nearest open times instead and tells the model not to search again; an empty answer made the model search over and over in silence. `days` is a required field (an empty list means no preference), and the same search repeated unchanged gets "Same search as before, same answer" with the times to offer: with `days` optional, the model left it out and repeated one search 8 to 11 times a call. A third search before the caller speaks again isn't run either: it gets the last times back to offer (or, with none, is refused with "ask the caller or use request_appointment"), since a live run still searched 8 to 11 times in a row with slightly different filters. The caller picks one, and the model calls `request_slot`. The request carries the chief complaint, the caller's other acceptable times, and a staff note saying it needs approval. The call note logged to NectarVet afterwards lists the request.
 
 Safeguards, enforced in `tools.py` rather than left to the prompt:
 
@@ -701,17 +707,17 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 448 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 467 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, the transfer/hang-up race.
-  - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer, a failed transfer
+  - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, and the startup warning for sample values.
   - **Red flags:** a must-match and a must-not-match list of cat phrasings (such as "he stopped breathing" matching
     while "no straining in the litter box" doesn't), "no blood" after vomiting not firing, past history not firing, the 58 labeled lines in
     `bench/clef/cases.jsonl`, and cat words such as kitten, kitty and feline.
   - **Clef emergency check:** the Cloudflare request (account, token, the last lines of the call, the triage list) and
-    reply envelope, thresholds, its urgency choice vetoing a middling score, every vote logged, off unless configured, a flag before the reply (reply dropped, emergency transfer), a
+    reply envelope, thresholds, its urgency choice vetoing a middling score (and a near-certain score needed when it says routine), goodbye lines not sent, every vote logged, off unless configured, a flag before the reply (reply dropped, emergency transfer), a
     flag after it (emergency line follows, history kept valid), a failed check ignored, and the phrase list going
     first without waiting for Clef.
   - **Caller ID and keypad:** SIP header parsing, internal-extension callers, the attended-transfer hand-over, only the
@@ -720,7 +726,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
     required fields, and a repeated refusal).
   - **Records and privacy:** lookups (phone, or last name with cat's name; a name alone refused; shared numbers name
     nobody), hidden record fields, new-client wording, the cats-only rules, record retention.
-  - **Booking:** every safeguard, nearest times when nothing matches, a repeated search, and the NectarVet slot and request calls.
+  - **Booking:** every safeguard, nearest times when nothing matches, a repeated search, a third search in one turn, and the NectarVet slot and request calls.
   - **Messages:** words and recording attached, ending by phrase, #, pause or silence, hang-ups, emergency words during
     a message, unfinished calls, mailboxes.
   - **Alerts:** office-hours and after-hours routes, rules, minimal mode, emergency alerts, retries, threading, the
@@ -730,7 +736,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
     check, records from two calls in the same second, and the Script page (check vs save, invalid YAML, repeated
     keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save).
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, and the
-    consistency runner (scoring, pinned clock, includes/excludes rules, tags, the scenario bank's size and its red
+    consistency runner (scoring, pinned clock, includes/excludes rules, tags, a scripted line ending a voice message, the scenario bank's size and its red
     flags matching the phrase list).
   - **Holidays and lunch:** closed all day on a holiday, next opening skips holidays, emergencies only at lunch, the
     lunch callback wording, and invalid dates or times refused (also on the Script page).

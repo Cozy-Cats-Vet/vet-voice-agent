@@ -58,10 +58,13 @@ async def test_respects_lead_time_and_dates(pims, script):
     state, ex = await known_caller(pims, script)
     text, _ = await ex.run("find_slots", find_args())
     assert "S1: Thursday, December 17 at 12 PM" in text  # 10 AM now + 120 min lead
+    state.add_line("caller", "Next Tuesday?")
     text, _ = await ex.run("find_slots", find_args(earliest_date="2026-12-22", latest_date="2026-12-22"))
     assert "Tuesday, December 22" in text and "December 23" not in text
+    state.add_line("caller", "What about the 28th?")
     text, _ = await ex.run("find_slots", find_args(earliest_date="2026-12-28"))  # past the 10-day horizon
     assert "No dates to search" in text
+    state.add_line("caller", "Or the 1st?")
     text, err = await ex.run("find_slots", find_args(latest_date="2026-12-01"))
     assert not err and "No dates to search" in text
 
@@ -230,8 +233,33 @@ async def test_same_search_twice_says_offer_these(pims, script):
     first, _ = await ex.run("find_slots", find_args(days=[], part_of_day="morning"))
     again, err = await ex.run("find_slots", find_args(days=[], part_of_day="morning"))
     assert not err and again.startswith("Same search as before") and "S1: " in again and "Offer these" in again
+    state.add_line("caller", "Tuesday would be better.")
     other, _ = await ex.run("find_slots", find_args(days=["tuesday"], part_of_day="morning"))
     assert other.startswith("Open times") and "Tuesday" in other
+
+
+async def test_third_search_in_one_turn_is_not_run(pims, script):
+    # Live run, Dec 2026 (lump, "any afternoon next week"): 8-11 searches in a row with slightly different filters.
+    state, ex = await known_caller(pims, script)
+    await ex.run("find_slots", find_args(days=[], part_of_day="afternoon"))
+    await ex.run("find_slots", find_args(days=["monday"], part_of_day="afternoon"))
+    third, err = await ex.run("find_slots", find_args(days=["tuesday"], part_of_day="afternoon"))
+    assert not err and third.startswith("Not searched") and "S1: " in third and "Offer these" in third
+    state.add_line("caller", "Wednesday afternoon, then.")
+    fresh, _ = await ex.run("find_slots", find_args(days=["wednesday"], part_of_day="afternoon"))
+    assert fresh.startswith("Open times") or fresh.startswith("Nothing open")
+
+
+async def test_third_search_with_nothing_offered_is_refused(pims, script, monkeypatch):
+    async def fully_booked(*args):
+        return []
+
+    monkeypatch.setattr(pims, "find_open_slots", fully_booked)
+    state, ex = await known_caller(pims, script)
+    await ex.run("find_slots", find_args(days=[]))
+    await ex.run("find_slots", find_args(days=["monday"]))
+    third, err = await ex.run("find_slots", find_args(days=["friday"]))
+    assert err and "request_appointment" in third
 
 
 def test_days_is_required(script):
