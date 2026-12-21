@@ -274,6 +274,11 @@ class Keypad(BaseModel):
     confirm_say: str = "I have {digits}. Is that right?"
     restart_say: str = "Okay, starting over. Go ahead and enter the number."
     too_short_say: str = "I only got {digits}. Please enter the full phone number, then press pound, or just say it."
+    # Pressed on its own (not inside a number being keyed in): the caller wants a person. While the clinic is open
+    # (not at lunch) the call is transferred straight away with operator_say; at lunch or when closed it is handled
+    # like a spoken request for a person. "" turns it off.
+    operator_key: str = "0"
+    operator_say: str = "Okay, I'll connect you with a member of our team now. One moment."
 
     def readback(self, digits: str) -> tuple[str, bool]:
         """The confirmation line for a keyed entry, and whether the entry is long enough."""
@@ -711,6 +716,14 @@ class Script(BaseModel):
                 "Callers can enter numbers on their phone keypad. Keyed entries reach you as "
                 "\"[caller keyed in: 4105550142]\". When you ask for a phone number (account or callback), say they "
                 "can say it or enter it on the keypad.\n"
+                + (
+                    f"Pressing {self.keypad.operator_key} on its own means the caller wants a person. While the clinic "
+                    "is open the system transfers them straight away; otherwise it reaches you as \"[caller pressed "
+                    f"{self.keypad.operator_key} to reach a person]\": treat it exactly like a spoken request for a "
+                    "person.\n"
+                    if self.keypad.operator_key
+                    else ""
+                )
                 + (
                     "The clinic system reads each keyed number back to the caller and asks if it's right; that line "
                     "appears as your own turn. Wait for the caller to confirm before you use the number. If they say "

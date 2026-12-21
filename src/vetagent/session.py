@@ -93,7 +93,7 @@ class CallSession:
         self.clef = ClefChecker(settings.clef, script) if ClefChecker.usable(settings.clef) else None
         self._clef_started = 0.0
         self.alerts = GoogleChatAlerts(settings.alerts, script, settings.web.public_url)
-        self._utterances: asyncio.Queue[str | CallerId | KeyedEntry | VoiceMessageDone] = asyncio.Queue()  # words, identity, keys
+        self._utterances: asyncio.Queue[str | CallerId | KeyedEntry | OperatorRequest | VoiceMessageDone] = asyncio.Queue()  # words, identity, keys
         self._pending_note: str | None = None
         self._digits = ""  # keypad digits collected so far
         self._digit_timer: asyncio.TimerHandle | None = None
@@ -199,9 +199,11 @@ class CallSession:
     # ---- keypad (DTMF) -----------------------------------------------------
 
     def feed_dtmf(self, digit: str) -> None:
-        """A key the caller pressed. Collects a number; '#' ends it, '*' starts over."""
+        """A key the caller pressed. Collects a number; '#' ends it, '*' starts over. The operator key (0) pressed
+        on its own, not inside a number, asks for a person."""
         kp = self.script.keypad
-        if not kp.enabled or self._finishing:
+        operator = bool(kp.operator_key) and digit == kp.operator_key and not self._digits
+        if self._finishing or not (kp.enabled or operator):
             return
         log.debug("keypad: %s", digit)
         if self._dictating:
@@ -211,6 +213,13 @@ class CallSession:
         if self.barge_in and self._speaking and not self._protected:
             self._interrupted = True  # a key press means the caller is answering; stop talking
             self.sink.clear()
+        if operator:
+            if self._digit_timer:
+                self._digit_timer.cancel()
+                self._digit_timer = None
+            self._idle.clear()
+            self._utterances.put_nowait(OperatorRequest())
+            return
         if self._digit_timer:
             self._digit_timer.cancel()
             self._digit_timer = None
@@ -275,6 +284,8 @@ class CallSession:
                         await self._apply_caller_id(item)
                     elif isinstance(item, KeyedEntry):
                         await self._handle_keyed(item.digits)
+                    elif isinstance(item, OperatorRequest):
+                        await self._handle_operator()
                     elif isinstance(item, VoiceMessageDone):
                         await self._handle_voice_message(item)
                     else:
@@ -591,6 +602,28 @@ class CallSession:
         self._add_context(text)
         self.engine.messages.append({"role": "assistant", "content": line})
         await self._speak_text(line, protected=True)
+
+    async def _handle_operator(self) -> None:
+        """The caller pressed the operator key. Open (not lunch): a fixed line, then straight to the front desk,
+        with no model round trip. Lunch or closed: the same rules as a spoken request for a person, so the model
+        gets the request and transfer_to_staff says what to tell them."""
+        if self.state.transfer or self.state.end:
+            return
+        kp = self.script.keypad
+        text = f"[caller pressed {kp.operator_key} to reach a person]"
+        open_now = self.script.is_open()
+        lunch = open_now and self.script.at_lunch()
+        self.state.add_action("operator_key", clinic_open=open_now, lunch=lunch)
+        if not open_now or lunch or not self.transfer_target:
+            await self._handle_turn(text)
+            return
+        self.state.add_line("caller", text)
+        line = self.script.say(kp.operator_say)
+        self._add_context(text)
+        self.engine.messages.append({"role": "assistant", "content": line})
+        await self._speak_text(line, protected=True)
+        self.state.transfer = {"reason": f"Caller pressed {kp.operator_key} to reach a person",
+                               "urgency": self.state.urgency}
 
     # ---- caller identity ---------------------------------------------------
 
@@ -993,6 +1026,11 @@ class KeyedEntry:
     """A number the caller entered on the keypad."""
 
     digits: str
+
+
+@dataclass
+class OperatorRequest:
+    """The caller pressed the operator key (0) to reach a person."""
 
 
 def _merge_utterances(batch: list) -> list:

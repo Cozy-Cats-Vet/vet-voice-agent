@@ -527,6 +527,12 @@ keypad:
   confirm_say: "I have {digits}. Is that right?"
   restart_say: "Okay, starting over. Go ahead and enter the number."   # after the caller presses *
   too_short_say: "I only got {digits}. Please enter the full phone number, then press pound, or just say it."
+  # Pressing this key on its own (not inside a number) reaches a person. Open hours: Ava says operator_say and
+  # transfers straight away, no model involved. At lunch or when closed it's treated like asking for a person out
+  # loud (lunch: a message unless it's an emergency; closed: a message). "" turns it off. Phone numbers never start
+  # with 0, so it can't collide with a keyed number.
+  operator_key: "0"
+  operator_say: "Okay, I'll connect you with a member of our team now. One moment."
   confirm_callback: true           # read back message callback numbers too (spoken, keyed or caller ID)
   callback_caller_id_say: "Is {digits} the best number to reach you?"
 

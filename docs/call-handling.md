@@ -260,7 +260,7 @@ Ava hands the call to the front desk (one phone extension or ring group, set in 
 - **an emergency** is detected while open, **including during the lunch break**. Ava says: *"That sounds like it
   could be an emergency. I'm connecting you with our team right now, please stay on the line."*
 - **a same-day problem** is identified while open (not at lunch);
-- **the caller asks for a person** while open (not at lunch);
+- **the caller asks for a person** while open (not at lunch), or **presses 0** at any point (see below);
 - **the caller wants to cancel or reschedule** an appointment while open (not at lunch);
 - **a new client** wants an appointment while open (not at lunch), so the team can register them;
 - **Ava can't help** or has a technical problem while open (not at lunch).
@@ -268,6 +268,12 @@ Ava hands the call to the front desk (one phone extension or ring group, set in 
 **When the clinic is closed (after hours or on a holiday), Ava never transfers.** If a caller asks for a person it
 says: *"Our team has gone home for the day, but I can take a message, and they'll call you back after we open [next
 opening time]."* At lunch, only emergencies are transferred ([section 9](#9-after-hours-holidays-and-lunch)).
+
+**Press 0 for a person.** A caller can press 0 at any time to reach a person. While the clinic is open (not at lunch),
+Ava says *"Okay, I'll connect you with a member of our team now. One moment."* and transfers right away, without
+asking anything first. At lunch or when closed, pressing 0 counts the same as asking for a person out loud: at lunch
+the caller is offered a message (emergencies still go through), and when closed they're told the team has gone home and
+offered a message. A 0 typed as part of a phone number is just a digit.
 
 **How a transfer works.** Ava rings the front desk itself while the caller hears ringing, and hands the caller over only
 once someone picks up. It lets the front desk ring for about 24 seconds (about four rings, `sip.transfer_ring_s`). If
