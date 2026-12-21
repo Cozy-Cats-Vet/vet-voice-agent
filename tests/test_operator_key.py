@@ -102,3 +102,15 @@ async def test_unanswered_zero_transfer_goes_back_to_the_assistant(settings, scr
 
 def test_prompt_mentions_the_operator_key(script):
     assert "Pressing 0 on its own means the caller wants a person" in script.render_system_prompt()
+
+
+async def test_greeting_offers_a_person_only_when_someone_is_there(settings, script, pims, fake_claude_factory,
+                                                                    monkeypatch):
+    option = script.greeting.person_option
+    assert option
+    for open_now, lunch, offered in [(True, False, True), (True, True, False), (False, False, False)]:
+        clinic(monkeypatch, script, open_now, lunch)
+        session, stt, tts, control = make_session(settings, script, pims, fake_claude_factory([]))
+        await session.start()
+        assert (option in tts.spoken[0]) is offered
+        assert "{" not in tts.spoken[0] and "  " not in tts.spoken[0] and ".." not in tts.spoken[0]

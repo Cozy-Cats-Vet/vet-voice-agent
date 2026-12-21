@@ -650,9 +650,13 @@ class CallSession:
         return matches
 
     def _greeting(self) -> str:
+        g = self.script.greeting
+        open_now = self.script.is_open() and not self.script.at_lunch()
+        option = " " + g.person_option.strip() if open_now and g.person_option.strip() else ""
         return self.script.fill(
-            self.script.greeting.known_caller if self.state.client else self.script.greeting.unknown_caller,
+            g.known_caller if self.state.client else g.unknown_caller,
             client_first_name=self.state.client.first_name if self.state.client else "",
+            person_option=option,
         )
 
     async def _apply_caller_id(self, new: CallerId) -> None:

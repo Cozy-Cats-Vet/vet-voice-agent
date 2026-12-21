@@ -152,6 +152,9 @@ class NewClients(BaseModel):
 class Greeting(BaseModel):
     known_caller: str
     unknown_caller: str
+    # Filled into {person_option} while the clinic is open and not at lunch (when a person can take the call);
+    # dropped otherwise, so callers aren't offered a team member nobody is there to be.
+    person_option: str = ""
 
 
 class Question(BaseModel):

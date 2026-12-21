@@ -47,8 +47,12 @@ animals are turned away (except that emergencies still get the emergency referra
 Callers first hear the phone system's own announcement that calls are recorded; then Ava speaks as soon as the call
 connects. The wording depends on whether caller ID matches one client on file:
 
-- **Caller recognised:** "Thanks for calling Cozy Cats Vet, this is Ava, the clinic's automated assistant. Am I speaking with [client's first name]?"
-- **Caller not recognised:** "Thanks for calling Cozy Cats Vet, this is Ava, the clinic's automated assistant. How can I help you and your cat today?"
+- **Caller recognised:** "Thanks for calling Cozy Cats Vet, this is Ava, the clinic's automated assistant. You can ask for a team member, or press 0, at any time. Am I speaking with [client's first name]?"
+- **Caller not recognised:** "Thanks for calling Cozy Cats Vet, this is Ava, the clinic's automated assistant. You can ask for a team member, or press 0, at any time. How can I help you and your cat today?"
+
+The middle sentence ("You can ask for a team member, or press 0, at any time.") is only said while the clinic is open
+and not at lunch, when someone can take the call. At lunch, after hours and on holidays it's left out. Callers can ask
+for a person in their own words ("operator", "representative", "receptionist", "a real person"), not just set phrases.
 
 ## 3. What Ava asks callers
 
@@ -450,6 +454,10 @@ These three examples are part of the script (`examples`) and show Ava the order 
 | "Pepper is limping and won't put any weight on her front leg." | Lunch | Urgent message for after lunch, no transfer |
 | "Biscuit's been hiding under the bed since yesterday and isn't acting like himself." | Friday 5:45 PM | Urgent message, callback Monday |
 | "I need to book a checkup for my dog, Rex." | Open | Cats-only explanation, nothing recorded |
+| "I'd like to speak with a representative." (or "an operator", "the receptionist") | Open | Transferred to the front desk |
+| "Can I talk to the receptionist?" | Lunch | Offered a message for after lunch, no transfer |
+| Presses 0 | Open | Transferred straight away |
+| Presses 0 | Lunch | Treated as asking for a person: a message, no transfer |
 
 ## 13. Call flow
 
