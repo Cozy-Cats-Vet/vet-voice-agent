@@ -647,12 +647,19 @@ warning instead of an error. Read-only access to clients and patients (and appoi
 
 Still to confirm in the sandbox (marked `VERIFY` in the code): the phone format `clientsByPhoneNum` expects (digits only is assumed), and whether `addCommunication.patientId` takes `PatientSchema.id` or `patientId`.
 
-**MCP:** NectarVet says an MCP endpoint is coming. When it ships, there are two ways to use it:
+**MCP:** NectarVet has an MCP server, but the agent doesn't use it and stays on the GraphQL API for now. Checked
+2026-12-22, without signing in:
 
-- Keep the fixed calls (caller ID lookup before the greeting, the call note after hang-up) in code, and implement `PimsClient` over MCP. This is predictable and adds no model round-trips.
-- Expose selected NectarVet tools to Claude through the API's MCP connector, for open-ended questions ("when is Miso's next appointment?"). Limit it to an allowlist of read-only tools.
+- **Sign-in is a person's browser login.** Its OAuth metadata offers only `authorization_code` and `refresh_token`, not
+  the client credentials the API gives a server. If the stored login expired or was revoked, the agent would lose
+  access to records until someone signed in again.
+- **Its tools haven't been reviewed.** Listing them needs a sign-in, so it isn't known whether they cover the calls above
+  and the booking calls.
+- **The clinic address checked** (`https://cozycats.api.prod.nectar.vet/mcp`) is marked deprecated in its response
+  headers, which point to `https://app.nectarvet.com`. Confirm the lasting MCP address with NectarVet before using it.
 
-I'd recommend doing the first, and the second only where it clearly helps.
+It suits staff using NectarVet from their own Claude. Look at it again for the agent if NectarVet adds unattended
+sign-in; it would then go behind `PimsClient`, with fixed calls made by our code.
 
 ## Booking setup
 
