@@ -16,6 +16,7 @@ from vetagent.web.app import create_app
 from .conftest import ROOT
 
 TZ = ZoneInfo("America/New_York")
+NAME = load_script(ROOT / "config" / "script.yaml").clinic.agent_name  # so a rename needs no change here
 
 
 @pytest.fixture
@@ -56,7 +57,7 @@ def test_check_does_not_save(admin):
     settings, path, history = admin
     before = path.read_text()
     c = client_for(settings)
-    text = before.replace('agent_name: "Ava"', 'agent_name: "Mia"')
+    text = before.replace(f'agent_name: "{NAME}"', 'agent_name: "Mia"')
     assert text != before
     r = c.post("/admin/script", data={"text": text, "action": "check", "base": base_of(c.get("/admin/script").text)})
     assert r.status_code == 200 and "Valid." in r.text and 'agent_name: &#34;Mia&#34;' in r.text
@@ -67,7 +68,7 @@ def test_save_keeps_a_copy_and_applies(admin):
     settings, path, history = admin
     before = path.read_text()
     c = client_for(settings)
-    text = before.replace('agent_name: "Ava"', 'agent_name: "Mia"').replace("\n", "\r\n")  # browsers send CRLF
+    text = before.replace(f'agent_name: "{NAME}"', 'agent_name: "Mia"').replace("\n", "\r\n")  # browsers send CRLF
     r = c.post("/admin/script", data={"text": text, "action": "save", "base": base_of(c.get("/admin/script").text)},
                follow_redirects=False)
     assert r.status_code == 303 and "saved=script-" in r.headers["location"]
@@ -79,7 +80,7 @@ def test_save_keeps_a_copy_and_applies(admin):
     assert "Saved." in page.text and copy.name in page.text
     assert c.get(f"/admin/script/history/{copy.name}").text == before
     loaded = c.get(f"/admin/script?version={copy.name}")
-    assert "isn't live until you save it" in loaded.text and 'agent_name: &#34;Ava&#34;' in loaded.text
+    assert "isn't live until you save it" in loaded.text and f'agent_name: &#34;{NAME}&#34;' in loaded.text
 
 
 @pytest.mark.parametrize("make,message", [
@@ -113,7 +114,7 @@ def test_someone_else_saved_first(admin):
     c = client_for(settings)
     stale = base_of(c.get("/admin/script").text)
     path.write_text(path.read_text() + "\n# edited elsewhere\n")
-    r = c.post("/admin/script", data={"text": path.read_text().replace("Ava", "Mia"), "action": "save", "base": stale})
+    r = c.post("/admin/script", data={"text": path.read_text().replace(NAME, "Mia"), "action": "save", "base": stale})
     assert r.status_code == 409 and "changed by someone else" in r.text
     assert "Mia" not in path.read_text()
 

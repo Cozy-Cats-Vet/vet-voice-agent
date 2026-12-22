@@ -15,6 +15,12 @@ Any change, and above all a significant one, updates the documentation to match 
 
 A PR description says which docs it updated. If a change truly needs no doc update, say so there.
 
+## The agent's name
+
+The name lives only in `config/script.yaml` (`clinic.agent_name`, `clinic.agent_name_say`). Anything callers or staff hear
+or see reads it from there. Everywhere else (docs, comments, help text, tests) say "the agent"; write "[agent's name]" when
+quoting a line that contains it.
+
 ## Git workflow: no merge commits
 
 - Branch from `development` and open the PR against `development`. PRs are squash-merged (the repository allows

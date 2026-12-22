@@ -83,12 +83,13 @@ async def test_log_communication():
     fake = FakeNectar()
     now = datetime(2026, 12, 18, 15, 0, tzinfo=timezone.utc)
     comm = Communication(client_id="u1", patient_ids=["p1"], caller_number="4105550142", started_at=now, ended_at=now,
-                         summary="Wellness exam requested.", outcome="appointment requested", transcript="caller: hi")
+                         summary="Wellness exam requested.", outcome="appointment requested", transcript="caller: hi", agent_name="Mia")
     rec = await client(fake).log_communication(comm)
     assert rec == "comm9"
     inp = fake.calls[-1]["variables"]["input"]
     assert inp["clientId"] == "u1" and inp["patientId"] == "p1" and inp["employeeId"] == "emp1"
     assert inp["communicationType"] == "PHONE" and "Wellness exam requested." in inp["communication"]
+    assert "Call with Mia, the AI phone agent" in inp["communication"]
 
 
 async def test_new_client_request_flagged_first_in_note():

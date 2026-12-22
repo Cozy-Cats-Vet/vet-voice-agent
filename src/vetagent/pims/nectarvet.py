@@ -221,7 +221,7 @@ class NectarVetClient:
                     f"collect the registration fee and appointment prepayment, and confirm the appointment.\n"
                 )
         body += (
-            f"AI phone assistant call ({comm.urgency}). {comm.summary}\n"
+            f"Call with {comm.agent_name + ', ' if comm.agent_name else ''}the AI phone agent ({comm.urgency}). {comm.summary}\n"
             f"Outcome: {comm.outcome}\n"
             f"Caller number: {comm.caller_number}\n"
         )

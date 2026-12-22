@@ -375,3 +375,51 @@ async def test_desk_hears_who_is_being_transferred(settings, script, pims, fake_
     intro = next(a for a in session.state.actions if a["kind"] == "transfer_introduction")["text"]
     assert intro == (f"Hi, it's {agent} with a transfer: Dana Morales, same day. Miso vomiting since this morning. "
                      "Connecting you now.")
+
+
+async def test_agent_name_is_respelled_for_the_voice_only(settings, script, pims, fake_claude_factory):
+    script.clinic.agent_name, script.clinic.agent_name_say = "Siobhan", "Shivawn"
+    session, stt, tts, control = make_session(settings, script, pims, fake_claude_factory([]))
+    await session.start()
+    assert "this is Shivawn," in tts.spoken[0] and "Siobhan" not in tts.spoken[0]
+    assert "this is Siobhan," in session.state.transcript[0][-1]  # the record keeps the written name
+
+
+async def test_transfer_introduction_uses_the_spoken_name(settings, script, pims, fake_claude_factory):
+    from vetagent.config import SipSettings
+
+    script.clinic.agent_name, script.clinic.agent_name_say = "Siobhan", "Shivawn"
+    settings.sip = SipSettings(registrar="pbx", domain="pbx", username="6100", transfer_target="sip:6000@pbx")
+    session, stt, tts, control = make_session(settings, script, pims, fake_claude_factory([]))
+    session.state.transfer = {"reason": "Miso vomiting", "urgency": "same_day"}
+    details = await session._handoff_details()
+    assert "it's Shivawn with a transfer" in tts.spoken[-1]
+    assert details["display"].startswith("Siobhan: ")
+
+
+def test_spoken_name_is_optional(script):
+    script.clinic.agent_name, script.clinic.agent_name_say = "Mia", ""
+    assert script.for_voice("Hi, it's Mia.") == "Hi, it's Mia."
+    assert "is pronounced" not in script.render_system_prompt()
+    script.clinic.agent_name, script.clinic.agent_name_say = "Siobhan", "Shivawn"
+    assert script.for_voice("Siobhan's here, not Siobhanna.") == "Shivawn's here, not Siobhanna."
+    assert 'Your name is pronounced "Shivawn"' in script.render_system_prompt()
+
+
+async def test_renaming_in_the_script_changes_the_name_everywhere(settings, script, pims, fake_claude_factory):
+    from vetagent.config import SipSettings
+
+    old = script.clinic.agent_name
+    script.clinic.agent_name, script.clinic.agent_name_say = "Robin", ""
+    settings.sip = SipSettings(registrar="pbx", domain="pbx", username="6100", transfer_target="sip:6000@pbx")
+    session, stt, tts, control = make_session(settings, script, pims, fake_claude_factory([]))
+    await session.start()
+    session.state.transfer = {"reason": "Miso vomiting", "urgency": "same_day"}
+    details = await session._handoff_details()
+    session.state.transfer = None
+    await session.caller_hung_up()
+    await finished(session)
+    note = pims.communications[-1]
+    seen = [tts.spoken[0], tts.spoken[-1], details["display"], note.agent_name, note.transcript,
+            script.render_system_prompt()]
+    assert all("Robin" in s and old not in s for s in seen)

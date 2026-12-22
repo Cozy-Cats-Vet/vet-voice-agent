@@ -47,6 +47,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("web", help="serve the call-records page (put it behind the reverse proxy)")
     sub.add_parser("nectarvet-note-types", help="list the clinic's NectarVet communication note types")
     sub.add_parser("nectarvet-appointment-types", help="list NectarVet appointment types (ids for booking.types)")
+    sub.add_parser("nectarvet-mcp-login", help="sign in to NectarVet's MCP server with the agent's own account (once, in a browser)")
+    mt = sub.add_parser("nectarvet-mcp-tools", help="list the tools NectarVet's MCP server offers (calls none of them)")
+    mt.add_argument("--json", action="store_true", help="print the full definitions as JSON")
     ta = sub.add_parser("test-alert", help="post a test message to a Google Chat alert space")
     ta.add_argument("route", choices=["open_hours", "after_hours"])
     cl = sub.add_parser("calllog", help="staff calls: queue status, requeue, import the old call-log database")
@@ -99,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd in ("nectarvet-note-types", "nectarvet-appointment-types", "lookup"):
         return asyncio.run(_pims_command(settings, args))
 
+    if args.cmd in ("nectarvet-mcp-login", "nectarvet-mcp-tools"):
+        return _nectar_mcp_command(settings, args)
+
     if args.cmd == "consistency":
         return asyncio.run(_consistency_command(settings, args))
     if args.cmd == "review":
@@ -107,7 +113,6 @@ def main(argv: list[str] | None = None) -> int:
         from zoneinfo import ZoneInfo
 
         from .drafts import write_drafts
-        from .script import load_script
 
         tz = ZoneInfo(load_script(settings.resolve(settings.script)).clinic.timezone)
         log_dir = settings.resolve(settings.call_log_dir)
@@ -216,6 +221,48 @@ async def _pims_command(settings, args) -> int:
     if hasattr(pims, "aclose"):
         await pims.aclose()
     return 0
+
+
+def _nectar_mcp_command(settings, args) -> int:
+    import json
+
+    import httpx
+
+    from .pims.nectar_mcp import McpError, NectarMcpAuth, NectarMcpClient, describe_tools
+
+    async def list_tools(auth) -> list[dict]:
+        client = NectarMcpClient(auth)
+        try:
+            await client.connect()
+            return await client.list_tools()
+        finally:
+            await client.aclose()
+
+    cfg = settings.pims.nectarvet_mcp
+    auth = None
+    try:
+        auth = NectarMcpAuth(cfg.url, cfg.client_id, cfg.redirect_uri, settings.resolve(cfg.token_file))
+        if args.cmd == "nectarvet-mcp-tools":
+            tools = asyncio.run(list_tools(auth))
+            print(json.dumps(tools, indent=2) if args.json else describe_tools(tools))
+            return 0
+        pending = auth.start()
+        print("1. Open this address in a private browser window and sign in with the AGENT's NectarVet account, not your own:\n\n"
+              f"{pending.authorize_url}\n\n"
+              f"2. The browser then fails to load a page at {cfg.redirect_uri}. That is expected.\n"
+              "3. Copy the whole address from the address bar and paste it here (don't share it with anyone):\n")
+        saved = auth.finish(pending, input("> "))
+        print(f"\nSigned in as {saved['account'] or '(NectarVet did not say who)'}. Saved to {auth.tokens.path}")
+        if not saved["refresh_token"]:
+            print("WARNING: NectarVet sent no refresh token, so this sign-in can't renew itself and will stop working "
+                  "when it expires. Ask NectarVet to allow refresh tokens (offline_access) for this client.")
+        return 0
+    except (McpError, httpx.HTTPError, EOFError) as exc:
+        print(f"Failed: {exc or type(exc).__name__}", file=sys.stderr)
+        return 1
+    finally:
+        if auth:
+            auth.close()
 
 
 async def _consistency_command(settings, args) -> int:

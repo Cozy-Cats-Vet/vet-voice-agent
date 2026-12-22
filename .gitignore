@@ -4,6 +4,9 @@
 !.env.example
 config/settings.yaml
 
+# Saved sign-ins (NectarVet MCP tokens)
+auth/
+
 # Runtime data
 config/script-history/
 config/settings-history/
