@@ -35,6 +35,7 @@ class Communication(BaseModel):
     """One phone conversation, written back to the client's record."""
 
     client_id: str | None
+    agent_name: str = ""  # clinic.agent_name, so staff see who took the call
     patient_ids: list[str] = Field(default_factory=list)
     caller_number: str
     started_at: datetime

@@ -86,7 +86,7 @@ pims:
                                            # logged at WARNING with the full payload, and gets a fake
                                            # "readonly-..." id. The log then holds transcripts: treat it like
                                            # the call records.
-  # NectarVet's MCP server, signed in as Clawdia's own account. Only the nectarvet-mcp-login and nectarvet-mcp-tools
+  # NectarVet's MCP server, signed in with the agent's own account. Only the nectarvet-mcp-login and nectarvet-mcp-tools
   # commands use it so far; calls still go through `provider` above. See docs/technical.md.
   nectarvet_mcp:
     url: "https://cozycats.api.prod.nectar.vet/mcp"   # production: real records

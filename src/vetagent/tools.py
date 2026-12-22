@@ -676,7 +676,7 @@ class ToolExecutor:
             self.state.offered_slots.pop(slot_id, None)
             raise BookingRefused("That time was just taken. Apologize and offer the other times, or call find_slots again.")
 
-        notes = "Requested by the AI phone assistant; needs staff approval."
+        notes = f"Requested by {self.script.clinic.agent_name}, the AI phone agent; needs staff approval."
         if args.get("notes"):
             notes += f" {args['notes']}"
         req = AppointmentRequest(

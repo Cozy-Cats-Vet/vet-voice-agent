@@ -1,6 +1,6 @@
 """Sign-in and tool listing for NectarVet's MCP server.
 
-This is the first half of the MCP connection: it signs in as Clawdia's own NectarVet account and lists the tools the
+This is the first half of the MCP connection: it signs in with the agent's own NectarVet account and lists the tools the
 server offers. It has no way to call a tool, so it can't read or change records. The PimsClient that would use the
 tools is written once the real list has been seen.
 

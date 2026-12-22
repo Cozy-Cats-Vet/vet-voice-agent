@@ -94,7 +94,7 @@ class NectarVetSettings(BaseModel):
 
 
 class NectarVetMcpSettings(BaseModel):
-    """Sign-in to NectarVet's MCP server as Clawdia's own account (pims/nectar_mcp.py). Only the two nectarvet-mcp-*
+    """Sign-in to NectarVet's MCP server with the agent's own account (pims/nectar_mcp.py). Only the two nectarvet-mcp-*
     commands use this so far; calls still go through pims.provider."""
 
     url: str = "https://cozycats.api.prod.nectar.vet/mcp"

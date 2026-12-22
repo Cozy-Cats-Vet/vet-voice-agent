@@ -106,7 +106,8 @@ class LunchBreak(BaseModel):
 
 class Clinic(BaseModel):
     name: str
-    agent_name: str = "Ava"
+    agent_name: str = Field(min_length=1)  # set only in script.yaml, so there is one place to change it
+    agent_name_say: str = ""  # how the voice says agent_name, e.g. "Shivawn" for Siobhan; blank: as written
     phone: str = ""
     address: str = ""
     timezone: str = "America/New_York"
@@ -439,6 +440,14 @@ class Script(BaseModel):
 
     # ---- helpers -----------------------------------------------------------
 
+    def for_voice(self, text: str) -> str:
+        """Text as sent to text-to-speech: the agent's name respelled the way it should sound. Transcripts, the
+        portal and the desk phone's display keep the written name."""
+        c = self.clinic
+        if not (c.agent_name and c.agent_name_say):
+            return text
+        return re.sub(rf"\b{re.escape(c.agent_name)}\b", lambda _: c.agent_name_say, text, flags=re.IGNORECASE)
+
     def fill(self, template: str, **extra: str) -> str:
         c = self.clinic
         h = c.emergency_hospital or EmergencyHospital()
@@ -609,6 +618,8 @@ class Script(BaseModel):
             "calling, gather the information the veterinary team needs, recognize emergencies, and hand "
             "off to staff when needed. Your words are converted to speech, and the caller's speech reaches "
             "you as a transcript, which may contain recognition errors; if something sounds odd, confirm it."
+            + (f" Your name is pronounced \"{c.agent_name_say}\", so a caller saying it to you may be transcribed "
+               "that way." if c.agent_name_say and c.agent_name_say != c.agent_name else "")
         )
         out.append("\n<voice_style>\n" + _bullets(self.style) + "\n</voice_style>")
         out.append("\n<rules>\n" + _bullets(self.rules) + "\n</rules>")

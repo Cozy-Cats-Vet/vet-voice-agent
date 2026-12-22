@@ -32,7 +32,7 @@ ROOT = HERE.parent.parent
 LEVELS = ["routine", "same_day", "emergency"]
 
 EARLIER_CALL = (
-    "Agent: Thanks for calling Example Animal Hospital, this is Ava, the clinic's automated assistant. "
+    "Agent: Thanks for calling Example Animal Hospital, this is the clinic's automated assistant. "
     "Am I speaking with Dana?\nCaller: Yes, hi, this is Dana.\nAgent: Hi Dana. How can I help you and your cat today?\n"
     "Caller: So I have two cats, Miso and Biscuit, and I'm calling about Miso. He's the orange one, he's about six. "
     "Biscuit is fine, she just needs her vaccines at some point but that can wait.\n"

@@ -1,6 +1,6 @@
 {
   "client_id": "https://cozy-cats-vet.github.io/vet-voice-agent/mcp-client.json",
-  "client_name": "Clawdia, Cozy Cats phone assistant",
+  "client_name": "Cozy Cats phone assistant",
   "application_type": "native",
   "redirect_uris": ["http://127.0.0.1:8765/callback"],
   "grant_types": ["authorization_code", "refresh_token"],

@@ -172,7 +172,7 @@ Secrets go in `.env` (git-ignored); everything else in `config/settings.yaml`.
 | Anthropic (Claude) | An API key from console.anthropic.com | `ANTHROPIC_API_KEY` | The agent's conversation; staff-call summaries; after-call review |
 | Deepgram | An API key | `DEEPGRAM_API_KEY` | The agent's speech in and out; staff-call transcripts |
 | NectarVet | OAuth `client_id` and `client_secret` from NectarVet, the integration enabled in the clinic's NectarVet, and a staff user to file calls under | `NECTARVET_CLIENT_ID`, `NECTARVET_CLIENT_SECRET`; `pims.nectarvet` | Client lookups, call notes, appointment requests ([NectarVet](#nectarvet)) |
-| NectarVet: an account for Clawdia | A staff user with its own email, signed in once with `nectarvet-mcp-login` | `auth/nectarvet-mcp.json`; `pims.nectarvet_mcp` | The MCP connection, not used on calls yet ([NectarVet's MCP server](#nectarvets-mcp-server)) |
+| NectarVet: an account for the agent | A staff user with its own email, signed in once with `nectarvet-mcp-login` | `auth/nectarvet-mcp.json`; `pims.nectarvet_mcp` | The MCP connection, not used on calls yet ([NectarVet's MCP server](#nectarvets-mcp-server)) |
 | Grandstream UCM: SIP extension | An extension for the agent (e.g. 6100) and its password | `SIP_PASSWORD`; `sip` | Taking calls at all ([PBX](#pbx-grandstream-ucm-or-any-sip-pbx)) |
 | Grandstream UCM: AMI user | A read-only AMI user (`read = call,cdr`) | `AMI_SECRET`; `callpop.ami_*` | Call pop, and grouping a transferred call's recordings (optional) |
 | NAS | The UCM's recordings share mounted on the server | `RECORDINGS_HOST_PATH` | Staff calls (optional) |
@@ -338,7 +338,7 @@ python -m vetagent simulate --caller 6000   # a staff extension (attended transf
 python -m vetagent lookup 4105550142       # check the PIMS lookup
 python -m vetagent nectarvet-note-types    # list NectarVet communication note types
 python -m vetagent nectarvet-appointment-types  # appointment type ids for booking.types
-python -m vetagent nectarvet-mcp-login     # sign in to NectarVet's MCP server as Clawdia's account (once, in a browser)
+python -m vetagent nectarvet-mcp-login     # sign in to NectarVet's MCP server with the agent's account (once, in a browser)
 python -m vetagent nectarvet-mcp-tools     # list that server's tools, calling none (--json: full definitions)
 python -m vetagent consistency --runs 5    # replay config/scenarios.yaml through Claude 5x each; compare decisions
 python -m vetagent review --days 7         # review the agent's past calls (checks in code + Claude)
@@ -360,9 +360,9 @@ By default (`sip.transfer_mode: attended`) the agent never hands a caller to a p
 
 1. It rings `sip.transfer_target` itself, on a second call, while the caller hears a ringback tone. With several
    callers on the agent, staff can tell which one is coming: the desk phone shows the caller's name (or number) and
-   urgency while it rings, for example "Ava: Dana Morales, same day", with the caller's number.
+   urgency while it rings, for example "[agent's name]: Dana Morales, same day", with the caller's number.
 2. If someone answers within `sip.transfer_ring_s` (default 24 s, about four rings), they first hear one line, for
-   example "Hi, it's Ava with a transfer: Dana Morales, same day. Miso vomiting since this morning. Connecting you
+   example "Hi, it's [agent's name] with a transfer: Dana Morales, same day. Miso vomiting since this morning. Connecting you
    now." The caller keeps hearing ringback meanwhile. Then the agent hands the caller over with REFER and Replaces and
    drops out of the call. The line is synthesized before the desk rings, so there's no pause when they pick up.
 3. If nobody answers in time, the line is busy, or the caller hangs up, the agent stops ringing and stays with the caller.
@@ -425,8 +425,15 @@ the client and pets, on the page and as desktop notifications. See [Call pop set
 
 ### Script page (editing script.yaml)
 
-**Script** in the top bar opens `script.yaml` in an editor. Changes apply from the next call, because the agent
-re-reads the script for every call.
+**Script** in the top bar opens `script.yaml` in an editor (or edit the file itself). Changes apply from the next
+call, because the agent re-reads the script for every call.
+
+To rename the agent, change `clinic.agent_name` and `clinic.agent_name_say` there; nothing else holds the name. The first is
+the written name: the greeting, what Claude is told it is called, the desk phone and the line staff hear during a transfer,
+and the call notes and appointment requests in NectarVet all use it. The second is how the voice says it, used only in the
+text sent to Deepgram (blank: spoken as written). The name is in the script, not `settings.yaml`, because it is part of what
+callers hear and so can be changed on this page without a restart. Docs, comments and portal labels say "the agent" (the
+portal says "AI agent" where it is compared with staff).
 
 - **Check** validates without saving and shows the changes against the live script. **Save** validates again and
   only writes the file if everything passes:
@@ -668,8 +675,8 @@ Still to confirm in the sandbox (marked `VERIFY` in the code): the phone format 
 
 ### NectarVet's MCP server
 
-NectarVet also has an MCP server, made for assistants that act for a signed-in staff member. The plan is to give Clawdia her
-own NectarVet account and let her connect with it, as an alternative to the GraphQL API above. **Built so far:** the
+NectarVet also has an MCP server, made for assistants that act for a signed-in staff member. The plan is to give the agent its
+own NectarVet account and let it connect with that, as an alternative to the GraphQL API above. **Built so far:** the
 sign-in and a command that lists the server's tools. **Not built yet:** using those tools on calls. That needs the
 real tool list first, so `pims.provider` has no MCP choice yet and calls still use `mock` or `nectarvet`. Nothing in the code
 can call an MCP tool, so these two commands can't read or change records.
@@ -677,7 +684,7 @@ can call an MCP tool, so these two commands can't read or change records.
 The tools will go behind the same `PimsClient` interface: our code calls fixed tools (Claude never picks them), and
 `read_only` and the rule that staff handle cancellations still apply.
 
-How sign-in works: the server accepts only a person's browser login. Someone signs in once as Clawdia; after that the
+How sign-in works: the server accepts only a person's browser login. Someone signs in once with the agent's account; after that the
 saved refresh token gets new access tokens unattended. If NectarVet revokes or expires that login (a password change may
 do it), someone has to run the login command again. How long a login lasts isn't published.
 
@@ -688,12 +695,12 @@ To set it up:
    branch*, branch `development`, folder `/docs`. This publishes everything in `docs/`, which is already public with the
    repository. Then check that https://cozy-cats-vet.github.io/vet-voice-agent/mcp-client.json opens. To host it
    elsewhere, change `client_id` in the file and in `pims.nectarvet_mcp`.
-2. **Create Clawdia's account** in NectarVet as a staff user with its own email address, and give it the least access that
+2. **Create the agent's account** in NectarVet as a staff user with its own email address, and give it the least access that
    works: see clients, patients and the calendar, book appointments, and add client communications. What the MCP lets
-   her do follows this account's permissions.
+   it do follows this account's permissions.
 3. **Sign in**, on the server that runs the agent:
    `docker compose run --rm vetagent nectarvet-mcp-login`. Open the address it prints in a private browser window (on any
-   computer) and sign in as Clawdia. The browser then fails to load a `127.0.0.1` page, as expected; paste that page's
+   computer) and sign in with the agent's account. The browser then fails to load a `127.0.0.1` page, as expected; paste that page's
    address back into the command. It says which account signed in.
 4. **List the tools:** `docker compose run --rm -T vetagent nectarvet-mcp-tools --json > nectar-tools.json`. The list
    describes the tools and holds no client data.
@@ -703,7 +710,7 @@ client, or to issue a client ID for a native app with the redirect address `http
 tokens. Put an issued ID in `pims.nectarvet_mcp.client_id`.
 
 The saved sign-in is in `auth/nectarvet-mcp.json` (git-ignored, left out of the image, readable only by its owner).
-Anyone with that file can act as Clawdia, so treat it like a password. The server's response headers mark the clinic address
+Anyone with that file can act as the agent, so treat it like a password. The server's response headers mark the clinic address
 (`pims.nectarvet_mcp.url`) as deprecated and point to `https://app.nectarvet.com`; ask NectarVet which MCP address will last.
 
 ## Booking setup
@@ -906,13 +913,16 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 533 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 538 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
     transfer again, what the desk sees and hears about the caller being transferred, the transfer/hang-up race, and
     pressing 0 for a person (straight to the front desk while open, a request for a person at lunch or closed, 0 inside a
     number staying a digit, turned off, with number entry off, and an unanswered 0 transfer), and the greeting offering
-    a person only while someone is there to answer.
+    a person only while someone is there to answer, and the agent's name spoken as
+    `agent_name_say` (greeting and transfer introduction) while records and the desk phone keep the written name, and a
+    rename in the script reaching every place the name is seen or heard.
+  - **Command line:** `prompt` prints the system prompt rendered from the script.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, the website referral in the fallback lines (no hospital name or number), and the startup warning for sample values.
@@ -975,7 +985,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
   caller ended up bridged to the desk phone and both agent legs closed), nobody answering (ringing stopped at
   `transfer_ring_s` and the caller stayed with the agent), a busy desk (486, given up at once), and the caller hanging
   up while the desk rang (the desk stopped ringing). With `trust_id_inbound=yes` the desk phone showed
-  `"Ava: Dana Morales, same day" <sip:4105550142@…>` while ringing, and a recording at the desk had the 2 s
+  `"<agent name>: Dana Morales, same day" <sip:4105550142@…>` while ringing, and a recording at the desk had the 2 s
   introduction right after answering, then the caller. The live status file showed the call while connected, was empty
   afterwards, and said "stopped" after Ctrl-C.
 - **Caller ID against the same Asterisk:** direct call, blind transfer (REFER) and attended transfer (REFER with
