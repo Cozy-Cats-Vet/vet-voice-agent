@@ -1,16 +1,19 @@
 # Runtime settings. Copy to config/settings.yaml and edit.
+# Already have a settings.yaml? Add whatever is new here to it, keeping your values and comments:
+#   docker compose run --rm --build portal merge-settings
+# CHANGE ME marks a made-up value: put the clinic's own there. (merge-settings lists the ones it adds.)
 # ${VAR} values are read from the environment (or a .env file next to this project).
 
 sip:
   # The agent registers to the clinic PBX as an ordinary extension.
-  registrar: "192.168.1.10"        # PBX IP or hostname
-  domain: "192.168.1.10"           # SIP domain (usually the same as the registrar)
-  username: "6100"                 # extension number reserved for the AI agent
+  registrar: "192.168.1.10"        # CHANGE ME: PBX IP or hostname
+  domain: "192.168.1.10"           # CHANGE ME: SIP domain (usually the same as the registrar)
+  username: "6100"                 # CHANGE ME: extension number reserved for the AI agent
   auth_username: ""                # leave blank if the same as username
   password: "${SIP_PASSWORD}"
   realm: "*"                        # the UCM's digest realm (shown in its SIP settings); "*" accepts any
   local_port: 5062                 # UDP port this agent listens on
-  transfer_target: "sip:6000@192.168.1.10"   # front desk / ring group for hand-offs
+  transfer_target: "sip:6000@192.168.1.10"   # CHANGE ME: front desk / ring group for hand-offs
   transfer_mode: "attended"        # attended: ring transfer_target first, hand over only if someone answers;
                                    # blind: REFER straight away (the PBX decides what happens if nobody answers)
   transfer_ring_s: 24              # attended: how long to ring before giving up (about four rings). Set the ring
@@ -73,10 +76,10 @@ pims:
   provider: "mock"                 # "mock" for offline testing, "nectarvet" for the real API
   mock_data: "config/mock_pims.yaml"
   nectarvet:
-    host: "https://qa.nectar.vet"          # sandbox; production: https://app.nectarvet.com
+    host: "https://qa.nectar.vet"          # CHANGE ME for real records: this is the sandbox; production: https://app.nectarvet.com
     client_id: "${NECTARVET_CLIENT_ID}"
     client_secret: "${NECTARVET_CLIENT_SECRET}"
-    clinic_code: "8z85zc"                  # X-Clinic-Name; 8z85zc is the sandbox clinic
+    clinic_code: "8z85zc"                  # CHANGE ME for real records: X-Clinic-Name; 8z85zc is the sandbox clinic
     employee_id: ""                        # NectarVet user id the AI's call notes are filed under
     communication_type: "PHONE"            # note type key; list them with: python -m vetagent nectarvet-note-types
     location: ""                           # metaLocation, only for multi-location practices

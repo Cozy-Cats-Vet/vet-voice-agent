@@ -30,11 +30,11 @@ MAX_BYTES = 512_000
 HISTORY_RE = re.compile(r"^script-\d{8}T\d{6}(?:-\d+)?\.yaml$")
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
+class UniqueKeyLoader(yaml.SafeLoader):
     """SafeLoader that refuses a key repeated in the same mapping (YAML would silently keep the last one)."""
 
 
-def _no_duplicates(loader: _UniqueKeyLoader, node: yaml.MappingNode, deep: bool = False):
+def _no_duplicates(loader: UniqueKeyLoader, node: yaml.MappingNode, deep: bool = False):
     seen: dict = {}
     for key_node, _ in node.value:
         key = loader.construct_object(key_node, deep=deep)
@@ -45,7 +45,7 @@ def _no_duplicates(loader: _UniqueKeyLoader, node: yaml.MappingNode, deep: bool 
     return loader.construct_mapping(node, deep)
 
 
-_UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
+UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
 
 
 @dataclass
@@ -74,7 +74,7 @@ def check(text: str) -> CheckResult:
         r.errors.append(f"The script is too large (over {MAX_BYTES // 1000} KB).")
         return r
     try:
-        data = yaml.load(text, Loader=_UniqueKeyLoader)  # noqa: S506 - a SafeLoader subclass
+        data = yaml.load(text, Loader=UniqueKeyLoader)  # noqa: S506 - a SafeLoader subclass
     except yaml.MarkedYAMLError as exc:
         mark = exc.problem_mark or exc.context_mark
         where = f"Line {mark.line + 1}, column {mark.column + 1}: " if mark else ""
@@ -87,7 +87,7 @@ def check(text: str) -> CheckResult:
         r.errors.append("The script must be a set of sections (clinic:, greeting:, flows: and so on).")
         return r
     unknown: list[str] = []
-    _unknown_keys(Script, data, [], unknown)
+    unknown_keys(Script, data, [], unknown)
     for key in unknown:
         r.errors.append(f"{key}: not a setting the agent knows (check the spelling and indentation)")
     if unknown:
@@ -128,8 +128,8 @@ def check(text: str) -> CheckResult:
     return r
 
 
-def _unknown_keys(model: type[BaseModel], data, path: list[str], out: list[str]) -> None:
-    """Keys the script's model would silently ignore, such as a misspelled setting."""
+def unknown_keys(model: type[BaseModel], data, path: list[str], out: list[str]) -> None:
+    """Keys the model (the script's or the settings') would silently ignore, such as a misspelled setting."""
     if not isinstance(data, dict):
         return
     for key, value in data.items():
@@ -140,11 +140,14 @@ def _unknown_keys(model: type[BaseModel], data, path: list[str], out: list[str])
         for t in (ann, *typing.get_args(ann)):
             for sub in (t, *typing.get_args(t)):
                 if isinstance(sub, type) and issubclass(sub, BaseModel):
-                    if isinstance(value, list):
+                    if typing.get_origin(ann) is dict:  # names chosen by the clinic, each holding a sub
+                        for name, item in (value.items() if isinstance(value, dict) else ()):
+                            unknown_keys(sub, item, [*path, str(key), str(name)], out)
+                    elif isinstance(value, list):
                         for i, item in enumerate(value):
-                            _unknown_keys(sub, item, [*path, str(key), str(i + 1)], out)
+                            unknown_keys(sub, item, [*path, str(key), str(i + 1)], out)
                     else:
-                        _unknown_keys(sub, value, [*path, str(key)], out)
+                        unknown_keys(sub, value, [*path, str(key)], out)
 
 
 def diff(old: str, new: str) -> str:
@@ -156,6 +159,23 @@ def history(folder: Path) -> list[Path]:
     if not folder.is_dir():
         return []
     return sorted((p for p in folder.iterdir() if HISTORY_RE.match(p.name)), reverse=True)
+
+
+def write_atomic(path: Path, text: str, like: Path | None = None) -> None:
+    """Replace a file in one step, keeping its permissions and owner (or taking them from `like`)."""
+    like = like or path
+    st = like.stat() if like.exists() else None
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=path.suffix)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        if st and os.geteuid() == 0:  # in the container: don't leave the clinic's file owned by root
+            os.chown(tmp, st.st_uid, st.st_gid)
+        os.chmod(tmp, st.st_mode & 0o777 if st else 0o640)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def save(path: Path, text: str, history_dir: Path, keep: int = 100, who: str = "") -> Path | None:
@@ -171,16 +191,7 @@ def save(path: Path, text: str, history_dir: Path, keep: int = 100, who: str = "
             backup = history_dir / f"script-{stamp}-{n}.yaml"
             n += 1
         backup.write_text(old)
-    mode = path.stat().st_mode & 0o777 if path.exists() else 0o640
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".script-", suffix=".yaml")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    write_atomic(path, text)
     for old_copy in history(history_dir)[keep:]:
         old_copy.unlink(missing_ok=True)
     with (history_dir / "changes.log").open("a") as f:

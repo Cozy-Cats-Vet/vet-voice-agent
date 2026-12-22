@@ -34,7 +34,8 @@ the `callpop` AMI settings even when `callpop.enabled` is false, so keep the AMI
    write permissions, allowed from the portal machine's address. While the old relay is still running, give
    this one its own user rather than sharing the relay's.
 2. **Secret.** Put the AMI password in `.env` as `AMI_SECRET=...`.
-3. **Settings.** In `settings.yaml`, fill in the `callpop` section (see `settings.example.yaml`): `enabled: true`,
+3. **Settings.** In `settings.yaml`, fill in the `callpop` section (missing? run `merge-settings`, see
+   [technical.md](technical.md#updating-and-new-settings)): `enabled: true`,
    `ami_host`, `ami_username`, and which calls pop up:
    - `watch_trunks: ["trunk_5"]` pops every inbound call on that trunk once, whichever phones it rings
      (ring groups, queues, IVR). This is usually what you want.

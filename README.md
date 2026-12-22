@@ -76,6 +76,16 @@ cp config/settings.example.yaml config/settings.yaml # phone system, extension, 
 docker compose up -d --build                         # agent + portal
 ```
 
+After a `git pull`, add any new settings to your `settings.yaml` (it shows them and asks first; your own values and
+comments stay as they are), then restart:
+
+```bash
+docker compose run --rm --build portal merge-settings
+docker compose up -d --build --force-recreate
+```
+
+Details: [Updating](docs/technical.md#updating-and-new-settings).
+
 On a development machine, to change the code or script and run the tests:
 
 ```bash

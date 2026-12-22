@@ -2,6 +2,7 @@
 # docker-compose.yml mounts ./config over /app/config at runtime, so settings.yaml is read from there.
 config/settings.yaml
 config/script-history/
+config/settings-history/
 .env
 .env.*
 !.env.example

@@ -25,6 +25,10 @@ def main(argv: list[str] | None = None) -> int:
     sim.add_argument("--transfer-fails", action="store_true", help="simulate nobody picking up a transfer")
     sub.add_parser("prompt", help="print the system prompt rendered from the script")
     sub.add_parser("check-script", help="check script.yaml for mistakes without starting anything")
+    ms = sub.add_parser("merge-settings", help="add settings that are new in settings.example.yaml to settings.yaml")
+    ms.add_argument("--example", default=None, help="default: settings.example.yaml next to settings.yaml")
+    ms.add_argument("--check", action="store_true", help="only show what is missing (exit code 1 if anything is)")
+    ms.add_argument("--yes", action="store_true", help="write without asking")
     con = sub.add_parser("consistency", help="replay scripted calls through Claude several times and compare decisions")
     con.add_argument("--scenarios", default="config/scenarios.yaml")
     con.add_argument("--runs", type=int, default=5, help="runs per scenario")
@@ -69,6 +73,11 @@ def main(argv: list[str] | None = None) -> int:
         logging.getLogger().setLevel(logging.WARNING)
     for noisy in ("httpx", "httpcore", "websockets"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    if args.cmd == "merge-settings":  # before loading: an out-of-date settings.yaml may not load
+        from . import settings_merge
+
+        return settings_merge.run(args.settings, args.example, check=args.check, yes=args.yes)
 
     settings = load_settings(args.settings)
     script_path = settings.resolve(settings.script)
