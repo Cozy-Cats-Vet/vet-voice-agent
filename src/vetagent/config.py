@@ -93,10 +93,22 @@ class NectarVetSettings(BaseModel):
     read_only: bool = False  # lookups still hit the API; call notes and appointment requests are logged, not sent
 
 
+class NectarVetMcpSettings(BaseModel):
+    """Sign-in to NectarVet's MCP server as Clawdia's own account (pims/nectar_mcp.py). Only the two nectarvet-mcp-*
+    commands use this so far; calls still go through pims.provider."""
+
+    url: str = "https://cozycats.api.prod.nectar.vet/mcp"
+    # Public address of docs/mcp-client.json. Must equal the client_id inside that file.
+    client_id: str = "https://cozy-cats-vet.github.io/vet-voice-agent/mcp-client.json"
+    redirect_uri: str = "http://127.0.0.1:8765/callback"  # must be listed in that file too; nothing listens there
+    token_file: str = "auth/nectarvet-mcp.json"  # the saved sign-in: a secret, never commit it
+
+
 class PimsSettings(BaseModel):
     provider: Literal["mock", "nectarvet"] = "mock"
     mock_data: str = "config/mock_pims.yaml"
     nectarvet: NectarVetSettings = Field(default_factory=NectarVetSettings)
+    nectarvet_mcp: NectarVetMcpSettings = Field(default_factory=NectarVetMcpSettings)
 
 
 class WebSettings(BaseModel):
