@@ -123,7 +123,7 @@ async def test_attended_transfer_regreets_new_caller(settings, script, pims, fak
     ])
     session, stt, tts, control = make(settings, script, pims, claude, CallerId(number="6000", source="from", internal=True))
     await session.start()
-    await say(stt, "Hi Ava, I'm putting Dana through, she has a question about her cat")
+    await say(stt, "Hi Clawdia, I'm putting Dana through, she has a question about her cat")
     await session.caller_identified(CallerId(number="4105550142", name="Dana Morales", source="p-asserted-identity"))
     await asyncio.sleep(0.05)
     assert session.state.client and session.state.client.id == "C1001"
@@ -133,7 +133,8 @@ async def test_attended_transfer_regreets_new_caller(settings, script, pims, fak
     sent = claude.requests[1]["messages"]
     update = sent[-3]["content"]
     assert sent[-3]["role"] == "user" and "transferred to you by staff extension 6000" in update
-    assert "C1001" in update and sent[-2] == {"role": "assistant", "content": tts.spoken[-2]}
+    assert "C1001" in update and sent[-2]["role"] == "assistant"
+    assert script.for_voice(sent[-2]["content"]) == tts.spoken[-2]
     await say(stt, "that's all")
     await finished(session)
     log = json.loads(next((settings.resolve(settings.call_log_dir)).glob("*.json")).read_text())

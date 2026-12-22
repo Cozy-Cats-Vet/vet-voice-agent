@@ -356,9 +356,9 @@ By default (`sip.transfer_mode: attended`) the agent never hands a caller to a p
 
 1. It rings `sip.transfer_target` itself, on a second call, while the caller hears a ringback tone. With several
    callers on the agent, staff can tell which one is coming: the desk phone shows the caller's name (or number) and
-   urgency while it rings, for example "Ava: Dana Morales, same day", with the caller's number.
+   urgency while it rings, for example "Clawdia: Dana Morales, same day", with the caller's number.
 2. If someone answers within `sip.transfer_ring_s` (default 24 s, about four rings), they first hear one line, for
-   example "Hi, it's Ava with a transfer: Dana Morales, same day. Miso vomiting since this morning. Connecting you
+   example "Hi, it's Clawdia with a transfer: Dana Morales, same day. Miso vomiting since this morning. Connecting you
    now." The caller keeps hearing ringback meanwhile. Then the agent hands the caller over with REFER and Replaces and
    drops out of the call. The line is synthesized before the desk rings, so there's no pause when they pick up.
 3. If nobody answers in time, the line is busy, or the caller hangs up, the agent stops ringing and stays with the caller.
@@ -421,8 +421,11 @@ the client and pets, on the page and as desktop notifications. See [Call pop set
 
 ### Script page (editing script.yaml)
 
-**Script** in the top bar opens `script.yaml` in an editor. Changes apply from the next call, because the agent
-re-reads the script for every call.
+**Script** in the top bar opens `script.yaml` in an editor (or edit the file itself). Changes apply from the next
+call, because the agent re-reads the script for every call.
+
+To rename the agent, change `clinic.agent_name` and `clinic.agent_name_say` there. The first is the written name; the
+second is how the voice says it, used only in the text sent to Deepgram (blank: spoken as written).
 
 - **Check** validates without saving and shows the changes against the live script. **Save** validates again and
   only writes the file if everything passes:
@@ -869,13 +872,14 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 512 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 515 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
     transfer again, what the desk sees and hears about the caller being transferred, the transfer/hang-up race, and
     pressing 0 for a person (straight to the front desk while open, a request for a person at lunch or closed, 0 inside a
     number staying a digit, turned off, with number entry off, and an unanswered 0 transfer), and the greeting offering
-    a person only while someone is there to answer.
+    a person only while someone is there to answer, and the agent's name spoken as
+    `agent_name_say` (greeting and transfer introduction) while records and the desk phone keep the written name.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, the website referral in the fallback lines (no hospital name or number), and the startup warning for sample values.
@@ -934,7 +938,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
   caller ended up bridged to the desk phone and both agent legs closed), nobody answering (ringing stopped at
   `transfer_ring_s` and the caller stayed with the agent), a busy desk (486, given up at once), and the caller hanging
   up while the desk rang (the desk stopped ringing). With `trust_id_inbound=yes` the desk phone showed
-  `"Ava: Dana Morales, same day" <sip:4105550142@…>` while ringing, and a recording at the desk had the 2 s
+  `"<agent name>: Dana Morales, same day" <sip:4105550142@…>` while ringing, and a recording at the desk had the 2 s
   introduction right after answering, then the caller. The live status file showed the call while connected, was empty
   afterwards, and said "stopped" after Ctrl-C.
 - **Caller ID against the same Asterisk:** direct call, blind transfer (REFER) and attended transfer (REFER with

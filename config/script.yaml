@@ -8,7 +8,10 @@
 
 clinic:
   name: "Cozy Cats Vet"
-  agent_name: "Ava"
+  # The receptionist's name: used in the greeting, on the front desk's phone during a transfer, and in the line staff
+  # hear when they pick up. To rename it, change these two lines.
+  agent_name: "Clawdia"
+  agent_name_say: "Claudia"          # how the voice says it, when the spelling could be misread; "" = as written
   phone: "301-587-0052"
   address: "10 Post Office Road, Suite 223, Silver Spring, Maryland 20910"
   timezone: "America/New_York"
@@ -39,7 +42,7 @@ clinic:
     say_when_transfer_requested: "Our team is on their lunch break right now, but I can take a message, and they'll call you back after lunch, once we're back at {lunch_end}."
   # Where emergencies go when the clinic can't take them (closed, or nobody answers the transfer). The clinic
   # refers to several emergency hospitals, listed on its website, so callers are sent to that page: it is spoken
-  # (as emergency_website_say) in the emergency lines below and in the fallback lines, and Ava never names a
+  # (as emergency_website_say) in the emergency lines below and in the fallback lines, and the agent never names a
   # hospital or reads out a number. To send callers to one hospital instead, add (spoken word for word, the
   # number read digit by digit; it takes the place of the website in {er_call}):
   #   emergency_hospital: {name: "...", address: "..., Town", phone: "...", hours: "open 24 hours"}
@@ -469,7 +472,7 @@ booking:
 
 # New clients: staff call each one to register them and take payment before the visit.
 # New clients are transferred to staff while the clinic is open (not at lunch), enforced in code; at lunch, when
-# closed, or if nobody answers and the caller chooses a callback, the request is recorded and Ava says this.
+# closed, or if nobody answers and the caller chooses a callback, the request is recorded and the agent says this.
 new_clients:
   say: >-
     Since you're new to us, someone from our team will give you a call to get you registered and confirm the
@@ -530,7 +533,7 @@ keypad:
   confirm_say: "I have {digits}. Is that right?"
   restart_say: "Okay, starting over. Go ahead and enter the number."   # after the caller presses *
   too_short_say: "I only got {digits}. Please enter the full phone number, then press pound, or just say it."
-  # Pressing this key on its own (not inside a number) reaches a person. Open hours: Ava says operator_say and
+  # Pressing this key on its own (not inside a number) reaches a person. Open hours: the agent says operator_say and
   # transfers straight away, no model involved. At lunch or when closed it's treated like asking for a person out
   # loud (lunch: a message unless it's an emergency; closed: a message). "" turns it off. Phone numbers never start
   # with 0, so it can't collide with a keyed number.

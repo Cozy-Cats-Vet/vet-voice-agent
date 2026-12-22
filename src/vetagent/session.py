@@ -736,7 +736,7 @@ class CallSession:
         text = introduction(agent, name, urgency, self.state.transfer.get("reason", ""))
         try:
             pcm = bytearray()
-            async for chunk in self.tts.synthesize(text):
+            async for chunk in self.tts.synthesize(self.script.for_voice(text)):
                 pcm += chunk
             details["announce"] = bytes(pcm)
         except Exception:
@@ -866,7 +866,7 @@ class CallSession:
                 if self._interrupted:
                     continue  # let the model finish its turn, but stop talking
                 said.append(piece)
-                async for pcm in self.tts.synthesize(piece):
+                async for pcm in self.tts.synthesize(self.script.for_voice(piece)):
                     if self._interrupted:
                         break
                     self.sink.write(pcm)

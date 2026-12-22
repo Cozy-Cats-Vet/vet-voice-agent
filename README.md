@@ -1,6 +1,6 @@
 # Cozy Cats Vet AI phone receptionist
 
-An AI receptionist ("Ava") for a cats-only veterinary clinic, plus a web portal for the front desk. It runs on the
+An AI receptionist ("Clawdia") for a cats-only veterinary clinic, plus a web portal for the front desk. It runs on the
 clinic's own server, next to the phone system, and answers calls the front desk passes to it.
 
 **Status:** proof of concept, not yet in production. It runs against test records (NectarVet in read-only mode or a
@@ -8,7 +8,7 @@ mock) until the clinic signs off on the call rules and the go-live setup is done
 
 ## What it does for callers
 
-Ava answers as an ordinary extension on the clinic's phone system (a Grandstream UCM). On each call it:
+Clawdia answers as an ordinary extension on the clinic's phone system (a Grandstream UCM). On each call it:
 
 - greets the caller, by name when caller ID matches a client in NectarVet, the clinic's practice-management system;
 - sorts the call: a cat that has died, a sick or injured cat, cancelling or rescheduling, a routine appointment, a
@@ -43,7 +43,7 @@ The portal (in a browser at the front desk) has:
 ## How it fits together
 
 ```
- Caller ─▶ clinic phone system (UCM) ─▶ Ava (agent, on the clinic server) ─▶ front desk (attended transfer)
+ Caller ─▶ clinic phone system (UCM) ─▶ Clawdia (agent, on the clinic server) ─▶ front desk (attended transfer)
                        │                    │  ├─ Deepgram: speech to text, text to speech
                        │                    │  ├─ Claude: the conversation and decisions
                        │                    │  ├─ Cloudflare Clef: second emergency check (optional)
@@ -81,7 +81,7 @@ On a development machine, to change the code or script and run the tests:
 ```bash
 pip install -e ".[dev,web]"
 pytest
-python -m vetagent simulate                          # talk to Ava by typing (no phone needed)
+python -m vetagent simulate                          # talk to Clawdia by typing (no phone needed)
 ```
 
 See [Setup](docs/technical.md#setup) and [Commands](docs/technical.md#commands) for the rest.
