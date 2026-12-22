@@ -9,6 +9,7 @@ auth/
 
 # Runtime data
 config/script-history/
+config/settings-history/
 logs/
 *.db
 *.sqlite

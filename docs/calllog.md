@@ -50,7 +50,8 @@ UCM ──AMI (read-only)──▶ same AMI login as call pop ─┼─ group: l
 
 1. Mount the UCM's recordings share on the host (as call-log had it, e.g. `/mnt/PBX_Recordings_000B82F23C66`) and
    set `RECORDINGS_HOST_PATH` in `.env`. The `portal` service mounts it read-only at `/mnt/recordings`.
-2. In `settings.yaml`, copy the `calllog:` block from `settings.example.yaml`, set `enabled: true` and
+2. In the `calllog:` section of `settings.yaml` (missing? run `merge-settings`, see
+   [technical.md](technical.md#updating-and-new-settings)), set `enabled: true` and
    `agent_extensions` to the agent's extension. `DEEPGRAM_API_KEY` and `ANTHROPIC_API_KEY` are the agent's own keys.
 3. For grouping, fill in `callpop.ami_host`, `ami_username` and `AMI_SECRET` (an AMI user with read = call,cdr).
 4. Check one recording first: `ffprobe` (or any audio tool) on a .wav from the share. If it has 2 channels, set

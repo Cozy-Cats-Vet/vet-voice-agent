@@ -130,7 +130,7 @@ there is no seed. The API stops accepting them on every model from version 2026-
 
 ```
 config/script.yaml          what the agent says and asks: flows, questions, guidance, triage, red flags
-config/settings.example.yaml SIP, model, speech, NectarVet settings (copy to settings.yaml)
+config/settings.example.yaml SIP, model, speech, NectarVet settings (copy to settings.yaml; later, merge-settings)
 config/mock_pims.yaml       fake clients/pets for testing without NectarVet
 config/scenarios.yaml       scripted calls for the consistency check (python -m vetagent consistency)
 docs/call-handling.md       how the agent handles calls: rules, triage, emergency phrases, examples (for clinic review)
@@ -147,6 +147,7 @@ src/vetagent/safety.py      red-flag detector
 src/vetagent/clef.py        optional second emergency check (Clef-flash on Cloudflare Workers AI)
 bench/clef/                 emergency/intent benchmark and Docker test kit for Clef (local CPU or Cloudflare)
 src/vetagent/script.py      script model + system-prompt rendering
+src/vetagent/settings_merge.py adds settings new in settings.example.yaml to settings.yaml (merge-settings)
 src/vetagent/pims/          PIMS interface, mock, NectarVet GraphQL client, NectarVet MCP sign-in and tool list
 docs/mcp-client.json    public description of the agent for NectarVet's MCP sign-in (no secret)
 src/vetagent/speech/        Deepgram streaming STT and Aura TTS
@@ -225,6 +226,37 @@ Docker Compose runs two services from the same image:
 Other commands run in the same image, for example `docker compose run --rm portal check-script` or
 `docker compose run --rm vetagent sip-test` (the image's entry point is `python -m vetagent --settings
 config/settings.yaml`, so the [command](#commands) name follows).
+
+### Updating, and new settings
+
+`config/settings.yaml` is git-ignored, so pulling a new version never changes it. New settings arrive in
+`config/settings.example.yaml`; `merge-settings` copies the missing ones across:
+
+```bash
+git pull
+docker compose run --rm --build portal merge-settings
+docker compose up -d --build --force-recreate        # restarts both services; do it when no call is in progress
+```
+
+It shows every addition and asks before writing. `--check` only shows them (exit code 1 if anything is missing) and
+`--yes` writes without asking.
+
+- **What it adds:** settings and whole sections that only the example has, with their comments, next to the settings
+  they sit beside in the example. Options that are commented out in the example come along only with a new section.
+- **What it never does:** change, move or remove a line you already have. If a file is laid out in a way it can't add
+  to safely, it writes nothing and lists what to add by hand.
+- **What it points out:** made-up values marked `CHANGE ME` in the example (PBX address, extension, clinic code);
+  secrets the new lines read from `.env` that aren't set there; additions whose value differs from the built-in one in
+  use until now; settings in your file that the system doesn't know (removed, renamed or misspelled), which it leaves
+  in place; and anything that would stop the system from starting.
+- **Going back:** the previous file is kept in `config/settings-history/` (git-ignored, same permissions as
+  `settings.yaml`, never cleaned up automatically).
+
+Use the `portal` service as shown: the `vetagent` service mounts `config/` read-only. `--build` matters, because the
+command should be from the same version as the example. Without Docker: `python -m vetagent merge-settings`.
+
+When adding a setting to the code, add it to `settings.example.yaml` too (a test checks this), and mark a value the
+clinic must replace with `CHANGE ME` in its comment.
 
 ### On a development machine
 
@@ -330,6 +362,7 @@ completed entry, with its PIMS match. In `simulate`, type `/keys 4105550142#`.
 ```bash
 python -m vetagent prompt                  # print the system prompt rendered from script.yaml
 python -m vetagent check-script            # check script.yaml for mistakes (same checks as the Script page)
+python -m vetagent merge-settings          # add settings new in settings.example.yaml to settings.yaml (asks first)
 python -m vetagent simulate                # type as the caller (real Claude, mock or real PIMS, no phone)
 python -m vetagent simulate --caller ""    # unknown caller
 python -m vetagent simulate --transfer-fails
@@ -508,7 +541,7 @@ summarized by Claude, and shows up in the portal's Calls list. It runs inside th
    `/mnt/PBX_Recordings_000B82F23C66`) and set `RECORDINGS_HOST_PATH` in `.env` to that folder. The `portal` service
    mounts it read-only at `/mnt/recordings`; nothing ever changes or deletes a recording.
 2. **Keys.** Staff calls use the agent's own `DEEPGRAM_API_KEY` and `ANTHROPIC_API_KEY` from `.env`.
-3. **Settings.** In `settings.yaml`, copy the `calllog:` block from `settings.example.yaml` and set:
+3. **Settings.** In the `calllog:` section of `settings.yaml` (missing? run [`merge-settings`](#updating-and-new-settings)), set:
    - `enabled: true`
    - `agent_extensions`: the AI agent's extension, so its calls (which it already transcribes) aren't sent twice.
      Not 6400, the front desk ring group.
@@ -738,7 +771,7 @@ Still to confirm in the sandbox (marked `VERIFY` in the code):
 - **Files:** the agent runs with umask 077, so call records, recordings and the inbox database are readable only by
   its own user. Set `keep_call_records_days` to delete records and recordings after that many days (0 keeps them).
   See [Record retention](#record-retention).
-  `config/settings.yaml` and `.env` are git-ignored.
+  `config/settings.yaml`, its earlier versions in `config/settings-history/`, and `.env` are git-ignored.
 - **Logs:** what callers say and key in is logged only with `-v` (debug). Normal logs carry call events and numbers;
   the full transcript lives in the call record. Google Chat webhook URLs are never logged. Exception: with
   `pims.nectarvet.read_only` on, each skipped call note is logged in full (summary, requests and transcript), so
@@ -913,7 +946,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 538 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 564 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
     transfer again, what the desk sees and hears about the caller being transferred, the transfer/hang-up race, and
@@ -952,6 +985,12 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
     keys, misspelled settings, bad patterns, history and restore, refusing to overwrite someone else's save), the
     Live page (the agent's status file, stale or stopped agent, the feed, ringback tone, an emergency shown at once),
     and the Reports page (counts, transfer answer rate, open/lunch/closed, cost estimate, charts, staff and outgoing calls, bad dates).
+  - **Merging new settings:** additions placed beside their neighbours with their comments, every setting in the real
+    example removed and brought back, existing lines unchanged, different layouts (indentation, one-line and empty
+    sections, Windows line endings), made-up values, missing secrets, changed defaults and unknown settings pointed
+    out, no stored value printed, asking first, the kept copy, an edit made meanwhile, and the example listing every
+    setting in the code. Also run through Docker Compose with an older settings file (without the pjsua2 build): file
+    owner and permissions kept, and the read-only `vetagent` service refused.
   - **Prompt and consistency:** rendering and caching stability, decision rules, phrases and examples, the cancel-or-reschedule flow going to a person, and the
     consistency runner (scoring, pinned clock, includes/excludes rules, tags, a scripted line ending a voice message, the scenario bank's size and its red
     flags matching the phrase list).
