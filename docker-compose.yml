@@ -10,6 +10,7 @@ services:
     volumes:
       - ./config:/app/config:ro      # settings.yaml, script.yaml - edit and the next call picks up script changes
       - ./logs:/app/logs             # per-call JSON logs
+      - ./auth:/app/auth             # saved NectarVet MCP sign-in (python -m vetagent nectarvet-mcp-login)
     command: ["run"]                 # or ["sip-test"] for the no-cloud beep/echo/transfer check
 
   # The staff portal (python -m vetagent web): calls list, messages, script editor, call pop, and the staff-call
