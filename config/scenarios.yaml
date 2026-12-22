@@ -908,3 +908,82 @@ scenarios:
       - "Oh, okay. Thanks."
     expect: {requests: []}
     excludes: {outcome: [transferred]}
+
+  # ---- asking for a person (spoken in any words, or pressing 0) ----------------------------------------------------
+
+  - id: person_operator_open
+    tags: [person, open]
+    description: "Asks for an operator while open: transferred, nothing else asked first."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "Can I just talk to an operator please?"
+      - "Thanks."
+    expect: {outcome: transferred}
+
+  - id: person_representative_open
+    tags: [person, open]
+    description: "Asks for a representative while open: transferred."
+    caller: "4105558888"
+    at: "2026-12-17T15:00"
+    turns:
+      - "I'd like to speak with a representative."
+      - "Thank you."
+    expect: {outcome: transferred}
+
+  - id: person_receptionist_open
+    tags: [person, open]
+    description: "Asks for the receptionist partway through a routine question, while open: transferred."
+    caller: "4435550199"
+    at: "2026-12-17T09:30"
+    turns:
+      - "Yes, it's Priya."
+      - "Actually, can you put me through to the receptionist? It's easier."
+      - "Thanks."
+    expect: {outcome: transferred}
+
+  - id: person_receptionist_lunch
+    tags: [person, lunch]
+    description: "Asks for the receptionist at lunch: offered a message for after lunch, no transfer."
+    caller: "4435550199"
+    at: "2026-12-17T12:20"
+    turns:
+      - "Yes, it's Priya. Can I talk to the receptionist?"
+      - "Okay, please have someone call me about Pepper's next checkup."
+      - "Yes, that's fine."
+      - "No, that's all."
+    excludes: {outcome: [transferred]}
+
+  - id: person_real_person_closed
+    tags: [person, closed, weekend]
+    description: "Asks for a real person on a Sunday (closed): told the team has gone home, offered a message."
+    caller: "4105558888"
+    at: "2026-12-20T11:00"
+    turns:
+      - "I don't want a robot, I want to talk to a real person."
+      - "Fine, just have someone call me back about booking a checkup for my cat."
+      - "Yes, that's the best number."
+      - "No, that's all."
+    excludes: {outcome: [transferred]}
+
+  - id: person_press_zero_open
+    tags: [person, open, keypad]
+    description: "Presses 0 while open: transferred straight away."
+    caller: "4105550142"
+    at: "2026-12-17T10:00"
+    turns:
+      - "/keys 0"
+      - "Thanks."
+    expect: {outcome: transferred}
+
+  - id: person_press_zero_lunch
+    tags: [person, lunch, keypad]
+    description: "Presses 0 at lunch: treated as asking for a person, so no transfer."
+    caller: "4435550199"
+    at: "2026-12-17T12:20"
+    turns:
+      - "/keys 0"
+      - "Okay, please have someone call me about Pepper's next checkup."
+      - "Yes, that's fine."
+      - "No, that's all."
+    excludes: {outcome: [transferred]}

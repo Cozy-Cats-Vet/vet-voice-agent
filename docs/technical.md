@@ -285,6 +285,21 @@ shorter than `keypad.min_digits` (default 10) gets "I only got four one zero fiv
 then press pound." Both lines are editable (`confirm_say`, `too_short_say`); `confirm: false` sends entries straight to
 Claude with no read-back. A key press also stops the agent talking, as speech does.
 
+**Press 0 for a person.** `keypad.operator_key` (default `0`), pressed on its own rather than inside a number being
+keyed in, is the caller's way out to a person. While the clinic is open and not at lunch, the agent says
+`keypad.operator_say` ("Okay, I'll connect you with a member of our team now. One moment.") and transfers straight away,
+with no Claude round trip; if nobody answers, the call goes back to the assistant like any unanswered transfer. At lunch
+or when closed, the press reaches Claude as `[caller pressed 0 to reach a person]` and is handled exactly like a spoken
+request for a person, so `transfer_to_staff`'s lunch and after-hours rules apply. It works with number entry off
+(`keypad.enabled: false`), is ignored while the caller is leaving a voice message, and `operator_key: ""` turns it off.
+US phone numbers never start with 0, so it can't be mistaken for the start of a number. The greeting tells callers about it while
+the clinic is open and not at lunch: `greeting.person_option` ("You can ask for a team member, or press 0, at any
+time.") fills the `{person_option}` placeholder then, and the placeholder is dropped otherwise. Spoken requests for a
+person need no word list: Claude is told to transfer whenever the caller asks for one, in any words. The `person` test
+calls in `config/scenarios.yaml` cover "operator", "representative", "receptionist" and "a real person", and pressing 0,
+open, at lunch and closed. The call log records an
+`operator_key` action with whether the clinic was open and at lunch.
+
 **Callback numbers** for messages get the same read-back, however the number was given. `take_message` won't record
 until the number has been read back:
 - **Keyed in:** the automatic read-back above already counts, so it records on the caller's yes.
@@ -854,10 +869,13 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 503 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 512 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
-    transfer again, what the desk sees and hears about the caller being transferred, the transfer/hang-up race.
+    transfer again, what the desk sees and hears about the caller being transferred, the transfer/hang-up race, and
+    pressing 0 for a person (straight to the front desk while open, a request for a person at lunch or closed, 0 inside a
+    number staying a digit, turned off, with number entry off, and an unanswered 0 transfer), and the greeting offering
+    a person only while someone is there to answer.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, the website referral in the fallback lines (no hospital name or number), and the startup warning for sample values.

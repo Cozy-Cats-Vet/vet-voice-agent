@@ -131,7 +131,7 @@ class _Control:
     def __init__(self, ok: bool):
         self.ok = ok
 
-    async def transfer(self, target: str) -> bool:
+    async def transfer(self, target: str, **_handoff) -> bool:  # display, announce, number: unused here
         return self.ok
 
     async def hangup(self) -> None: ...

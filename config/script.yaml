@@ -55,10 +55,13 @@ clinic:
     - "Cancellations need 24 hours' notice."   # placeholder: replace with the clinic's policy for existing clients
 
 # Spoken as soon as the call connects, before the model is involved.
-# {agent_name}, {clinic_name} and {client_first_name} are filled in.
+# {agent_name}, {clinic_name} and {client_first_name} are filled in. {person_option} becomes person_option while the
+# clinic is open and not at lunch, and disappears otherwise (nobody is there to take the call). Callers can always
+# ask for a person out loud, in any words ("operator", "representative", "receptionist"), or press 0 (keypad below).
 greeting:
-  known_caller: "Thanks for calling {clinic_name}, this is {agent_name}, the clinic's automated assistant. Am I speaking with {client_first_name}?"
-  unknown_caller: "Thanks for calling {clinic_name}, this is {agent_name}, the clinic's automated assistant. How can I help you and your cat today?"
+  known_caller: "Thanks for calling {clinic_name}, this is {agent_name}, the clinic's automated assistant.{person_option} Am I speaking with {client_first_name}?"
+  unknown_caller: "Thanks for calling {clinic_name}, this is {agent_name}, the clinic's automated assistant.{person_option} How can I help you and your cat today?"
+  person_option: "You can ask for a team member, or press 0, at any time."
 
 # How the agent should sound and behave on every call.
 style:
@@ -527,6 +530,12 @@ keypad:
   confirm_say: "I have {digits}. Is that right?"
   restart_say: "Okay, starting over. Go ahead and enter the number."   # after the caller presses *
   too_short_say: "I only got {digits}. Please enter the full phone number, then press pound, or just say it."
+  # Pressing this key on its own (not inside a number) reaches a person. Open hours: Ava says operator_say and
+  # transfers straight away, no model involved. At lunch or when closed it's treated like asking for a person out
+  # loud (lunch: a message unless it's an emergency; closed: a message). "" turns it off. Phone numbers never start
+  # with 0, so it can't collide with a keyed number.
+  operator_key: "0"
+  operator_say: "Okay, I'll connect you with a member of our team now. One moment."
   confirm_callback: true           # read back message callback numbers too (spoken, keyed or caller ID)
   callback_caller_id_say: "Is {digits} the best number to reach you?"
 
