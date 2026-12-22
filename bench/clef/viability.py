@@ -104,7 +104,7 @@ def concurrent_calls(cases: list[dict], n_calls: int) -> dict:
     lock = threading.Lock()
 
     def one_call(k: int) -> None:
-        transcript = f"Agent: Thanks for calling, this is Clawdia. How can I help you and your cat today? (call {k})\n"
+        transcript = f"Agent: Thanks for calling. How can I help you and your cat today? (call {k})\n"
         for c in cases[k::n_calls][:15]:
             if c.get("asked"):
                 transcript += f"Agent: {c['asked']}\n"

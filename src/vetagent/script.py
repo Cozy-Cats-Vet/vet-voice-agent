@@ -106,8 +106,8 @@ class LunchBreak(BaseModel):
 
 class Clinic(BaseModel):
     name: str
-    agent_name: str = "Clawdia"
-    agent_name_say: str = ""  # how the voice says agent_name, e.g. "Claudia"; blank: as written
+    agent_name: str = Field(min_length=1)  # set only in script.yaml, so there is one place to change it
+    agent_name_say: str = ""  # how the voice says agent_name, e.g. "Shivawn" for Siobhan; blank: as written
     phone: str = ""
     address: str = ""
     timezone: str = "America/New_York"

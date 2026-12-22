@@ -87,7 +87,7 @@
   {% if call.data.correction.note %}<p class="sub">{{ call.data.correction.note }}</p>{% endif %}
   <form method="post" action="/calls/{{ call.name }}/correction"><input type="hidden" name="clear" value="1"><button type="submit">Remove the mark</button></form>
   {% else %}
-  <p class="sub">Marked calls become test calls that the receptionist is checked against after every change (personal details removed, reviewed by a person first).</p>
+  <p class="sub">Marked calls become test calls that the agent is checked against after every change (personal details removed, reviewed by a person first).</p>
   <form method="post" action="/calls/{{ call.name }}/correction" class="correction">
     <label>It should have been
       <select name="urgency">

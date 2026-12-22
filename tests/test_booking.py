@@ -49,7 +49,7 @@ async def test_find_and_request_slot_creates_pending_request(pims, script):
     req = pims.appointment_requests[0]
     assert (req.client_id, req.patient_id, req.type_name) == ("C1001", "P2001", "Wellness exam and vaccines")
     assert req.start == datetime(2026, 12, 23, 9, 0, tzinfo=TZ) and req.alternative_times == "any Tuesday morning"
-    assert "needs staff approval" in req.staff_notes
+    assert "needs staff approval" in req.staff_notes and script.clinic.agent_name in req.staff_notes
     assert state.requests[0]["status"] == "pending_staff_approval"
     assert state.offered_slots == {}  # stale ids can't be reused
 

@@ -123,7 +123,7 @@ async def test_attended_transfer_regreets_new_caller(settings, script, pims, fak
     ])
     session, stt, tts, control = make(settings, script, pims, claude, CallerId(number="6000", source="from", internal=True))
     await session.start()
-    await say(stt, "Hi Clawdia, I'm putting Dana through, she has a question about her cat")
+    await say(stt, f"Hi {script.clinic.agent_name}, I'm putting Dana through, she has a question about her cat")
     await session.caller_identified(CallerId(number="4105550142", name="Dana Morales", source="p-asserted-identity"))
     await asyncio.sleep(0.05)
     assert session.state.client and session.state.client.id == "C1001"

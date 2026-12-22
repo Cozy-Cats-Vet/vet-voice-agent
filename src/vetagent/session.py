@@ -939,6 +939,7 @@ class CallSession:
         summary = end.get("summary") or self._fallback_summary()
         patient_ids = list(dict.fromkeys(r.get("patient_id") for r in s.requests if r.get("patient_id")))
         comm = Communication(
+            agent_name=self.script.clinic.agent_name,
             client_id=s.client.id if s.client else None,
             patient_ids=patient_ids,
             caller_number=s.caller_number,

@@ -1,4 +1,4 @@
-# Call script for the AI receptionist.
+# Call script for the AI phone agent.
 #
 # Everything the agent says and asks is driven from this file. The clinic's
 # medical director should review the triage questions and red flags before
@@ -8,8 +8,8 @@
 
 clinic:
   name: "Cozy Cats Vet"
-  # The receptionist's name: used in the greeting, on the front desk's phone during a transfer, and in the line staff
-  # hear when they pick up. To rename it, change these two lines.
+  # The agent's name. This is the only place it is set: the greeting, the front desk's phone during a transfer, the line
+  # staff hear when they pick up and notes in NectarVet all use it. To rename the agent, change these two lines.
   agent_name: "Clawdia"
   agent_name_say: "Claudia"          # how the voice says it, when the spelling could be misread; "" = as written
   phone: "301-587-0052"

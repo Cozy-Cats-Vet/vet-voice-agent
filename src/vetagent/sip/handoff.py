@@ -15,7 +15,7 @@ def identity_header(display: str, number: str, domain: str) -> str:
 
 
 def desk_display(agent_name: str, client_name: str, caller_number: str, urgency: str) -> str:
-    """Shown on the desk phone while it rings, e.g. "Clawdia: Dana Morales, same day"."""
+    """Shown on the desk phone while it rings, e.g. "<agent name>: Dana Morales, same day"."""
     who = client_name or caller_number or "caller"
     urg = URGENCY_WORDS.get(urgency)
     return f"{agent_name}: {who}" + (f", {urg}" if urg else "")
