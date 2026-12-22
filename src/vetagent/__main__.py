@@ -98,7 +98,6 @@ def main(argv: list[str] | None = None) -> int:
         from zoneinfo import ZoneInfo
 
         from .drafts import write_drafts
-        from .script import load_script
 
         tz = ZoneInfo(load_script(settings.resolve(settings.script)).clinic.timezone)
         log_dir = settings.resolve(settings.call_log_dir)

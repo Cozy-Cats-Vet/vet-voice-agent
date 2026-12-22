@@ -872,7 +872,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
 
 ## What has been tested
 
-- **`pytest`: 515 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
+- **`pytest`: 516 tests**, run with a scripted fake Claude, the mock PIMS and fake speech. They cover:
   - **Calls:** the appointment flow, same-day routing (transfer while open, urgent message when closed or after a failed
     transfer), emergency transfer while open, after-hours referral, failed-transfer recovery, trying an unanswered
     transfer again, what the desk sees and hears about the caller being transferred, the transfer/hang-up race, and
@@ -880,6 +880,7 @@ Script edits made on the portal's Script page don't go through GitHub, so they a
     number staying a digit, turned off, with number entry off, and an unanswered 0 transfer), and the greeting offering
     a person only while someone is there to answer, and the agent's name spoken as
     `agent_name_say` (greeting and transfer introduction) while records and the desk phone keep the written name.
+  - **Command line:** `prompt` prints the system prompt rendered from the script.
   - **When things go wrong:** Claude down or declining (open and closed), a failed emergency transfer (and the note to end the call), a failed transfer
     with Claude down, no transfers after hours, lines that can't be interrupted, the silence reprompt and goodbye, the
     call time limit, the website referral in the fallback lines (no hospital name or number), and the startup warning for sample values.
