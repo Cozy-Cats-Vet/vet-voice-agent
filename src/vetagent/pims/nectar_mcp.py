@@ -1,6 +1,6 @@
 """Sign-in and tool listing for NectarVet's MCP server.
 
-This is the first half of the MCP connection: it signs in as Ava's own NectarVet account and lists the tools the
+This is the first half of the MCP connection: it signs in as Clawdia's own NectarVet account and lists the tools the
 server offers. It has no way to call a tool, so it can't read or change records. The PimsClient that would use the
 tools is written once the real list has been seen.
 
@@ -8,7 +8,7 @@ How sign-in works:
 - The server has no unattended sign-in. A person signs in once in a browser (OAuth authorization code with PKCE),
   and the refresh token from that sign-in then gets new access tokens without anyone present.
 - We identify ourselves with a client ID metadata document: client_id is the public https address of
-  docs/ava-mcp-client.json. It holds no secret.
+  docs/mcp-client.json. It holds no secret.
 - The browser is sent to a 127.0.0.1 address where nothing listens; the person pastes that address back. That works
   the same in Docker, over SSH and with the browser on another computer.
 - Tokens are kept in one file, readable only by its owner. A refresh token may be replaced each time it is used, so

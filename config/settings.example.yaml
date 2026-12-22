@@ -86,12 +86,12 @@ pims:
                                            # logged at WARNING with the full payload, and gets a fake
                                            # "readonly-..." id. The log then holds transcripts: treat it like
                                            # the call records.
-  # NectarVet's MCP server, signed in as Ava's own account. Only the nectarvet-mcp-login and nectarvet-mcp-tools
+  # NectarVet's MCP server, signed in as Clawdia's own account. Only the nectarvet-mcp-login and nectarvet-mcp-tools
   # commands use it so far; calls still go through `provider` above. See docs/technical.md.
   nectarvet_mcp:
     url: "https://cozycats.api.prod.nectar.vet/mcp"   # production: real records
-    # Public address of docs/ava-mcp-client.json (must match the client_id in it), or a client ID from NectarVet.
-    client_id: "https://cozy-cats-vet.github.io/vet-voice-agent/ava-mcp-client.json"
+    # Public address of docs/mcp-client.json (must match the client_id in it), or a client ID from NectarVet.
+    client_id: "https://cozy-cats-vet.github.io/vet-voice-agent/mcp-client.json"
     redirect_uri: "http://127.0.0.1:8765/callback"    # also listed in that file; nothing listens there
     token_file: "auth/nectarvet-mcp.json"             # the saved sign-in: treat it like a password
 

@@ -148,7 +148,7 @@ src/vetagent/clef.py        optional second emergency check (Clef-flash on Cloud
 bench/clef/                 emergency/intent benchmark and Docker test kit for Clef (local CPU or Cloudflare)
 src/vetagent/script.py      script model + system-prompt rendering
 src/vetagent/pims/          PIMS interface, mock, NectarVet GraphQL client, NectarVet MCP sign-in and tool list
-docs/ava-mcp-client.json    public description of the agent for NectarVet's MCP sign-in (no secret)
+docs/mcp-client.json    public description of the agent for NectarVet's MCP sign-in (no secret)
 src/vetagent/speech/        Deepgram streaming STT and Aura TTS
 src/vetagent/simulate.py    type-as-the-caller simulator
 src/vetagent/web/           staff portal: calls, messages, live calls, reports, script editor, call pop, staff calls
@@ -172,7 +172,7 @@ Secrets go in `.env` (git-ignored); everything else in `config/settings.yaml`.
 | Anthropic (Claude) | An API key from console.anthropic.com | `ANTHROPIC_API_KEY` | The agent's conversation; staff-call summaries; after-call review |
 | Deepgram | An API key | `DEEPGRAM_API_KEY` | The agent's speech in and out; staff-call transcripts |
 | NectarVet | OAuth `client_id` and `client_secret` from NectarVet, the integration enabled in the clinic's NectarVet, and a staff user to file calls under | `NECTARVET_CLIENT_ID`, `NECTARVET_CLIENT_SECRET`; `pims.nectarvet` | Client lookups, call notes, appointment requests ([NectarVet](#nectarvet)) |
-| NectarVet: an account for Ava | A staff user with its own email, signed in once with `nectarvet-mcp-login` | `auth/nectarvet-mcp.json`; `pims.nectarvet_mcp` | The MCP connection, not used on calls yet ([NectarVet's MCP server](#nectarvets-mcp-server)) |
+| NectarVet: an account for Clawdia | A staff user with its own email, signed in once with `nectarvet-mcp-login` | `auth/nectarvet-mcp.json`; `pims.nectarvet_mcp` | The MCP connection, not used on calls yet ([NectarVet's MCP server](#nectarvets-mcp-server)) |
 | Grandstream UCM: SIP extension | An extension for the agent (e.g. 6100) and its password | `SIP_PASSWORD`; `sip` | Taking calls at all ([PBX](#pbx-grandstream-ucm-or-any-sip-pbx)) |
 | Grandstream UCM: AMI user | A read-only AMI user (`read = call,cdr`) | `AMI_SECRET`; `callpop.ami_*` | Call pop, and grouping a transferred call's recordings (optional) |
 | NAS | The UCM's recordings share mounted on the server | `RECORDINGS_HOST_PATH` | Staff calls (optional) |
@@ -338,7 +338,7 @@ python -m vetagent simulate --caller 6000   # a staff extension (attended transf
 python -m vetagent lookup 4105550142       # check the PIMS lookup
 python -m vetagent nectarvet-note-types    # list NectarVet communication note types
 python -m vetagent nectarvet-appointment-types  # appointment type ids for booking.types
-python -m vetagent nectarvet-mcp-login     # sign in to NectarVet's MCP server as Ava's account (once, in a browser)
+python -m vetagent nectarvet-mcp-login     # sign in to NectarVet's MCP server as Clawdia's account (once, in a browser)
 python -m vetagent nectarvet-mcp-tools     # list that server's tools, calling none (--json: full definitions)
 python -m vetagent consistency --runs 5    # replay config/scenarios.yaml through Claude 5x each; compare decisions
 python -m vetagent review --days 7         # review the agent's past calls (checks in code + Claude)
@@ -668,7 +668,7 @@ Still to confirm in the sandbox (marked `VERIFY` in the code): the phone format 
 
 ### NectarVet's MCP server
 
-NectarVet also has an MCP server, made for assistants that act for a signed-in staff member. The plan is to give Ava her
+NectarVet also has an MCP server, made for assistants that act for a signed-in staff member. The plan is to give Clawdia her
 own NectarVet account and let her connect with it, as an alternative to the GraphQL API above. **Built so far:** the
 sign-in and a command that lists the server's tools. **Not built yet:** using those tools on calls. That needs the
 real tool list first, so `pims.provider` has no MCP choice yet and calls still use `mock` or `nectarvet`. Nothing in the code
@@ -677,23 +677,23 @@ can call an MCP tool, so these two commands can't read or change records.
 The tools will go behind the same `PimsClient` interface: our code calls fixed tools (Claude never picks them), and
 `read_only` and the rule that staff handle cancellations still apply.
 
-How sign-in works: the server accepts only a person's browser login. Someone signs in once as Ava; after that the
+How sign-in works: the server accepts only a person's browser login. Someone signs in once as Clawdia; after that the
 saved refresh token gets new access tokens unattended. If NectarVet revokes or expires that login (a password change may
 do it), someone has to run the login command again. How long a login lasts isn't published.
 
 To set it up:
 
-1. **Publish the client file.** `docs/ava-mcp-client.json` tells NectarVet's sign-in service who is asking. It holds no
+1. **Publish the client file.** `docs/mcp-client.json` tells NectarVet's sign-in service who is asking. It holds no
    secret, but it must be at the exact public address in its `client_id`. On GitHub: *Settings > Pages > Deploy from a
    branch*, branch `development`, folder `/docs`. This publishes everything in `docs/`, which is already public with the
-   repository. Then check that https://cozy-cats-vet.github.io/vet-voice-agent/ava-mcp-client.json opens. To host it
+   repository. Then check that https://cozy-cats-vet.github.io/vet-voice-agent/mcp-client.json opens. To host it
    elsewhere, change `client_id` in the file and in `pims.nectarvet_mcp`.
-2. **Create Ava's account** in NectarVet as a staff user with its own email address, and give it the least access that
+2. **Create Clawdia's account** in NectarVet as a staff user with its own email address, and give it the least access that
    works: see clients, patients and the calendar, book appointments, and add client communications. What the MCP lets
    her do follows this account's permissions.
 3. **Sign in**, on the server that runs the agent:
    `docker compose run --rm vetagent nectarvet-mcp-login`. Open the address it prints in a private browser window (on any
-   computer) and sign in as Ava. The browser then fails to load a `127.0.0.1` page, as expected; paste that page's
+   computer) and sign in as Clawdia. The browser then fails to load a `127.0.0.1` page, as expected; paste that page's
    address back into the command. It says which account signed in.
 4. **List the tools:** `docker compose run --rm -T vetagent nectarvet-mcp-tools --json > nectar-tools.json`. The list
    describes the tools and holds no client data.
@@ -703,7 +703,7 @@ client, or to issue a client ID for a native app with the redirect address `http
 tokens. Put an issued ID in `pims.nectarvet_mcp.client_id`.
 
 The saved sign-in is in `auth/nectarvet-mcp.json` (git-ignored, left out of the image, readable only by its owner).
-Anyone with that file can act as Ava, so treat it like a password. The server's response headers mark the clinic address
+Anyone with that file can act as Clawdia, so treat it like a password. The server's response headers mark the clinic address
 (`pims.nectarvet_mcp.url`) as deprecated and point to `https://app.nectarvet.com`; ask NectarVet which MCP address will last.
 
 ## Booking setup

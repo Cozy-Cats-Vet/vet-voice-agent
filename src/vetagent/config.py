@@ -94,12 +94,12 @@ class NectarVetSettings(BaseModel):
 
 
 class NectarVetMcpSettings(BaseModel):
-    """Sign-in to NectarVet's MCP server as Ava's own account (pims/nectar_mcp.py). Only the two nectarvet-mcp-*
+    """Sign-in to NectarVet's MCP server as Clawdia's own account (pims/nectar_mcp.py). Only the two nectarvet-mcp-*
     commands use this so far; calls still go through pims.provider."""
 
     url: str = "https://cozycats.api.prod.nectar.vet/mcp"
-    # Public address of docs/ava-mcp-client.json. Must equal the client_id inside that file.
-    client_id: str = "https://cozy-cats-vet.github.io/vet-voice-agent/ava-mcp-client.json"
+    # Public address of docs/mcp-client.json. Must equal the client_id inside that file.
+    client_id: str = "https://cozy-cats-vet.github.io/vet-voice-agent/mcp-client.json"
     redirect_uri: str = "http://127.0.0.1:8765/callback"  # must be listed in that file too; nothing listens there
     token_file: str = "auth/nectarvet-mcp.json"  # the saved sign-in: a secret, never commit it
 

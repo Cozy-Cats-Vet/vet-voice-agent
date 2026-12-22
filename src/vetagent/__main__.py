@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("web", help="serve the call-records page (put it behind the reverse proxy)")
     sub.add_parser("nectarvet-note-types", help="list the clinic's NectarVet communication note types")
     sub.add_parser("nectarvet-appointment-types", help="list NectarVet appointment types (ids for booking.types)")
-    sub.add_parser("nectarvet-mcp-login", help="sign in to NectarVet's MCP server as Ava's account (once, in a browser)")
+    sub.add_parser("nectarvet-mcp-login", help="sign in to NectarVet's MCP server as Clawdia's account (once, in a browser)")
     mt = sub.add_parser("nectarvet-mcp-tools", help="list the tools NectarVet's MCP server offers (calls none of them)")
     mt.add_argument("--json", action="store_true", help="print the full definitions as JSON")
     ta = sub.add_parser("test-alert", help="post a test message to a Google Chat alert space")
@@ -239,7 +239,7 @@ def _nectar_mcp_command(settings, args) -> int:
             print(json.dumps(tools, indent=2) if args.json else describe_tools(tools))
             return 0
         pending = auth.start()
-        print("1. Open this address in a private browser window and sign in as AVA's NectarVet account, not your own:\n\n"
+        print("1. Open this address in a private browser window and sign in as CLAWDIA's NectarVet account, not your own:\n\n"
               f"{pending.authorize_url}\n\n"
               f"2. The browser then fails to load a page at {cfg.redirect_uri}. That is expected.\n"
               "3. Copy the whole address from the address bar and paste it here (don't share it with anyone):\n")

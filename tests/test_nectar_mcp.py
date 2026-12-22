@@ -21,7 +21,7 @@ from vetagent.pims.nectar_mcp import McpError, NectarMcpAuth, NectarMcpClient, S
 
 HOST = "https://clinic.example"
 URL = f"{HOST}/mcp"
-CLIENT_ID = "https://pages.example/ava.json"
+CLIENT_ID = "https://pages.example/clawdia.json"
 REDIRECT = "http://127.0.0.1:8765/callback"
 TOKEN_URL = "https://login.example/oauth/token"
 TOOLS = [
@@ -71,7 +71,7 @@ class FakeServer:
         self.issued += 1
         self.valid = {f"access{self.issued}"}
         self.refresh = f"refresh{self.issued}"
-        claims = base64.urlsafe_b64encode(json.dumps({"email": "ava@clinic.example"}).encode()).rstrip(b"=").decode()
+        claims = base64.urlsafe_b64encode(json.dumps({"email": "clawdia@clinic.example"}).encode()).rstrip(b"=").decode()
         body = {"access_token": f"access{self.issued}", "expires_in": 3600, "id_token": f"h.{claims}.s"}
         if self.send_refresh:
             body["refresh_token"] = self.refresh
@@ -135,7 +135,7 @@ def test_sign_in_saves_a_private_token_file(tmp_path):
     assert q["client_id"] == CLIENT_ID and q["resource"] == URL and q["prompt"] == "login"
     assert q["scope"] == "openid email offline_access" and q["code_challenge_method"] == "S256"
     saved = auth.finish(pending, "  " + answer(pending, server) + "\n")
-    assert saved["account"] == "ava@clinic.example" and saved["refresh_token"] == "refresh1"
+    assert saved["account"] == "clawdia@clinic.example" and saved["refresh_token"] == "refresh1"
     assert stat.S_IMODE(auth.tokens.path.stat().st_mode) == 0o600
     assert pending.verifier not in repr(pending) and pending.state not in repr(pending).replace(pending.authorize_url, "")
     assert auth.access_token() == "access1" and server.issued == 1
@@ -177,7 +177,7 @@ def test_renewal_replaces_both_tokens_and_keeps_the_account(tmp_path):
     expire(auth)
     assert auth.access_token() == "access2"
     saved = auth.tokens.read()
-    assert saved["refresh_token"] == "refresh2" and saved["account"] == "ava@clinic.example"
+    assert saved["refresh_token"] == "refresh2" and saved["account"] == "clawdia@clinic.example"
     assert saved["expires_at"] > time.time()
 
 
@@ -244,7 +244,7 @@ def test_describe_tools():
 
 
 def test_published_client_file_matches_the_default_settings():
-    doc = json.loads((Path(__file__).parent.parent / "docs" / "ava-mcp-client.json").read_text())
+    doc = json.loads((Path(__file__).parent.parent / "docs" / "mcp-client.json").read_text())
     cfg = NectarVetMcpSettings()
     assert doc["client_id"] == cfg.client_id and doc["redirect_uris"] == [cfg.redirect_uri]
     assert len(cfg.client_id) <= 120  # Auth0's limit
@@ -272,7 +272,7 @@ def test_commands(tmp_path, monkeypatch, capsys):
     server.send_refresh = False
     assert cli.main(["--settings", str(settings), "nectarvet-mcp-login"]) == 0
     out = capsys.readouterr().out
-    assert "Signed in as ava@clinic.example" in out and "WARNING" in out and "access1" not in out
+    assert "Signed in as clawdia@clinic.example" in out and "WARNING" in out and "access1" not in out
     assert (tmp_path / "auth" / "nectarvet-mcp.json").exists()
     assert cli.main(["--settings", str(settings), "nectarvet-mcp-tools", "--json"]) == 0
     assert [t["name"] for t in json.loads(capsys.readouterr().out)] == ["find_client", "book", "mystery"]
