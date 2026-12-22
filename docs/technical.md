@@ -680,7 +680,7 @@ To set it up:
    `docker compose run --rm vetagent nectarvet-mcp-login`. Open the address it prints in a private browser window (on any
    computer) and sign in as Ava. The browser then fails to load a `127.0.0.1` page, as expected; paste that page's
    address back into the command. It says which account signed in.
-4. **List the tools:** `docker compose run --rm vetagent nectarvet-mcp-tools --json > nectar-tools.json`. The list
+4. **List the tools:** `docker compose run --rm -T vetagent nectarvet-mcp-tools --json > nectar-tools.json`. The list
    describes the tools and holds no client data.
 
 If the sign-in page says the client is unknown or not allowed, ask NectarVet to register the address from step 1 as a
